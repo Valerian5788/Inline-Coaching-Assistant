@@ -1,10 +1,8 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef } from 'react';
 import { Shield, Crosshair } from 'lucide-react';
 import type { ComparisonMode } from '../../types';
-import type {
-  GameComparisonData,
-  NormalizedShotWithGame
-} from '../../utils/shotNormalization';
+import type { NormalizedShotWithGame } from '../../utils/shotNormalization';
+import type { GameComparisonData } from '../../lib/utils/enhancedAnalysis';
 import { getEnhancedShotColor } from '../../lib/utils/analysis';
 
 interface MultiRinkVisualizationProps {
@@ -115,7 +113,7 @@ const MultiRinkVisualization: React.FC<MultiRinkVisualizationProps> = ({
           <div className="space-y-4">
             <RinkDisplay
               shots={gameComparisons.flatMap(game =>
-                game.shots.map(shot => ({ ...shot, gameColor: game.color }))
+                game.shots.map((shot: NormalizedShotWithGame) => ({ ...shot, gameColor: game.color }))
               )}
               title="Overlay Comparison"
               subtitle={`${gameComparisons.length} games combined`}
@@ -123,7 +121,7 @@ const MultiRinkVisualization: React.FC<MultiRinkVisualizationProps> = ({
 
             {/* Legend for overlay mode */}
             <div className="flex flex-wrap justify-center gap-3 mt-4">
-              {gameComparisons.map((game, index) => (
+              {gameComparisons.map((game) => (
                 <div key={game.gameId} className="flex items-center space-x-2">
                   <div
                     className="w-3 h-3 rounded-full border border-white"

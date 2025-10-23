@@ -1,9 +1,6 @@
 import type {
-  Shot,
   Game,
-  AnalysisFilters,
-  ShotWithGame,
-  ShotResult
+  AnalysisFilters
 } from '../../types';
 import {
   getNormalizedRinkZone,

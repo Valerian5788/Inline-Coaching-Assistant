@@ -7,7 +7,6 @@ import {
   Undo,
   Redo,
   Trash2,
-  Move,
   ArrowRight,
   Target
 } from 'lucide-react';

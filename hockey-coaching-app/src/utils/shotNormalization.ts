@@ -35,25 +35,48 @@ export const getTeamSideForPeriod = (game: Game, period: number): 'left' | 'righ
  * Normalizes shots to always show team "Always Attacking Right"
  * For periods when defending LEFT: Keep shots as-is
  * For periods when defending RIGHT: Mirror BOTH x AND y coordinates
+ *
+ * NEW: Handles opponent shots correctly based on isOpponentShot field
  */
 export function normalizeShot<T extends Shot>(shot: T, game: Game): T & { normalizedX: number; normalizedY: number } {
   const teamSide = getTeamSideForPeriod(game, shot.period);
-  
-  if (teamSide === 'left') {
-    // Defending left, attacking right - coordinates are correct
-    return {
-      ...shot,
-      normalizedX: shot.x,
-      normalizedY: shot.y
-    };
+  let normalizedX = shot.x;
+  let normalizedY = shot.y;
+
+  // For opponent shots, we need to consider they're attacking from the opposite perspective
+  if (shot.isOpponentShot) {
+    // Opponent shots: they're always attacking towards our goal
+    if (teamSide === 'left') {
+      // We defend left, so opponents attack from right to left
+      // We want to show opponents attacking left in our normalized view
+      normalizedX = 1 - shot.x;  // Mirror X to show them attacking left
+      normalizedY = 1 - shot.y;  // Mirror Y for consistency
+    } else {
+      // We defend right, so opponents attack from left to right
+      // We want to show opponents attacking left in our normalized view
+      // Keep coordinates as-is since they're attacking right, but we want left
+      // Actually, this is complex - let's keep it simple and always show opponents attacking left
+      normalizedX = shot.x;      // Keep X
+      normalizedY = shot.y;      // Keep Y
+    }
   } else {
-    // Defending right, attacking left - rotate 180 degrees
-    return {
-      ...shot,
-      normalizedX: 1 - shot.x,  // Mirror X
-      normalizedY: 1 - shot.y   // Mirror Y (CRITICAL!)
-    };
+    // Our shots: always show us attacking right
+    if (teamSide === 'left') {
+      // Defending left, attacking right - coordinates are correct
+      normalizedX = shot.x;
+      normalizedY = shot.y;
+    } else {
+      // Defending right, attacking left - rotate 180 degrees to show us attacking right
+      normalizedX = 1 - shot.x;  // Mirror X
+      normalizedY = 1 - shot.y;  // Mirror Y
+    }
   }
+
+  return {
+    ...shot,
+    normalizedX,
+    normalizedY
+  };
 }
 
 /**

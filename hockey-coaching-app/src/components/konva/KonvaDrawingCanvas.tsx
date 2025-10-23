@@ -47,7 +47,6 @@ const KonvaDrawingCanvas: React.FC<KonvaDrawingCanvasProps> = ({
   selectedTool,
   selectedColor,
   onElementSelect,
-  selectedElementId,
   readOnly = false
 }) => {
   const stageRef = useRef<Konva.Stage>(null);

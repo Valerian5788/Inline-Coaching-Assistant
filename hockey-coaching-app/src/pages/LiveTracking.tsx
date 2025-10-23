@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useGameStore } from '../stores/gameStore';
-import { 
-  Play, 
-  Pause, 
+import TrackingModeSelector from '../components/TrackingModeSelector';
+import { FEATURE_FLAGS } from '../config/featureFlags';
+import {
+  Play,
+  Pause,
   Square,
   SkipForward,
   Plus,
@@ -15,22 +17,25 @@ import {
   Home,
   Timer,
   PauseCircle,
-  CheckCircle
+  CheckCircle,
+  Settings
 } from 'lucide-react';
 import { dbHelpers } from '../db';
+import type { TrackingMode } from '../types';
 
 const LiveTracking: React.FC = () => {
   const navigate = useNavigate();
   const [timeInput, setTimeInput] = useState('');
   const [isTimeInputOpen, setIsTimeInputOpen] = useState(false);
-  
-  const { 
-    currentGame, 
-    isTracking, 
-    isPaused, 
+  const [showModeSelector, setShowModeSelector] = useState(false);
+
+  const {
+    currentGame,
+    isTracking,
+    isPaused,
     gameTime,
-    startTracking, 
-    pauseTracking, 
+    startTracking,
+    pauseTracking,
     resumeTracking,
     adjustTime,
     setGameTime,
@@ -39,7 +44,9 @@ const LiveTracking: React.FC = () => {
     endGame,
     addHomeGoal,
     addAwayGoal,
-    useTimeout
+    useTimeout,
+    setTrackingMode,
+    getTrackingMode
   } = useGameStore();
 
   useEffect(() => {
@@ -48,6 +55,17 @@ const LiveTracking: React.FC = () => {
       navigate('/games');
     }
   }, [currentGame, navigate]);
+
+  const handleModeSelect = async (mode: TrackingMode) => {
+    // Prevent changing mode if game is live
+    if (currentGame?.status === 'live') {
+      alert('Tracking mode cannot be changed after game start');
+      setShowModeSelector(false);
+      return;
+    }
+    await setTrackingMode(mode);
+    setShowModeSelector(false);
+  };
 
 
   if (!currentGame) {
@@ -332,11 +350,32 @@ const LiveTracking: React.FC = () => {
 
       {/* Game Summary */}
       <div className="bg-white rounded-lg shadow-lg p-6 mb-6">
-        <h3 className="text-lg font-semibold mb-4 flex items-center space-x-2">
-          <BarChart3 className="w-5 h-5" />
-          <span>Game Summary</span>
-        </h3>
-        
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-semibold flex items-center space-x-2">
+            <BarChart3 className="w-5 h-5" />
+            <span>Game Summary</span>
+          </h3>
+          <button
+            onClick={() => {
+              if (currentGame?.status === 'live') {
+                alert('Tracking mode cannot be changed after game start');
+              } else {
+                setShowModeSelector(true);
+              }
+            }}
+            className={`flex items-center space-x-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+              currentGame?.status === 'live'
+                ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                : 'bg-blue-100 hover:bg-blue-200 text-blue-700'
+            }`}
+            disabled={currentGame?.status === 'live'}
+          >
+            <Settings className="w-4 h-4" />
+            <span>Mode: {getTrackingMode().charAt(0).toUpperCase() + getTrackingMode().slice(1)}</span>
+            {currentGame?.status === 'live' && <span className="ml-1">🔒</span>}
+          </button>
+        </div>
+
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-center">
           <div className="bg-gray-50 rounded-lg p-3">
             <div className="text-2xl font-bold text-blue-600">
@@ -344,21 +383,21 @@ const LiveTracking: React.FC = () => {
             </div>
             <div className="text-sm text-gray-600">Score</div>
           </div>
-          
+
           <div className="bg-gray-50 rounded-lg p-3">
             <div className="text-2xl font-bold text-green-600">
               P{currentGame?.currentPeriod || 1}
             </div>
             <div className="text-sm text-gray-600">Period</div>
           </div>
-          
+
           <div className="bg-gray-50 rounded-lg p-3">
             <div className="text-2xl font-bold text-orange-600">
               {Math.floor(gameTime / 60)}:{String(gameTime % 60).padStart(2, '0')}
             </div>
             <div className="text-sm text-gray-600">Game Time</div>
           </div>
-          
+
           <div className="bg-gray-50 rounded-lg p-3">
             <div className="text-2xl font-bold text-purple-600">
               {currentGame?.timeoutUsed ? 'Used' : 'Available'}
@@ -369,7 +408,7 @@ const LiveTracking: React.FC = () => {
       </div>
 
       {/* Navigation Buttons */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className={`grid gap-4 ${FEATURE_FLAGS.ENABLE_TACTICAL_DRAWINGS ? 'grid-cols-1 md:grid-cols-3' : 'grid-cols-1 md:grid-cols-2'}`}>
         <button
           onClick={() => navigate('/live/tracking')}
           className="bg-green-500 hover:bg-green-700 text-white font-bold py-6 px-4 rounded-lg flex items-center justify-center space-x-3"
@@ -381,16 +420,19 @@ const LiveTracking: React.FC = () => {
           </div>
         </button>
 
-        <button
-          onClick={() => navigate('/live/draw')}
-          className="bg-purple-500 hover:bg-purple-700 text-white font-bold py-6 px-4 rounded-lg flex items-center justify-center space-x-3"
-        >
-          <Zap className="w-8 h-8" />
-          <div>
-            <div className="text-xl">Draw Play</div>
-            <div className="text-sm opacity-90">Tactical board</div>
-          </div>
-        </button>
+        {/* Tactical board hidden for MVP - can be re-enabled in featureFlags.ts */}
+        {FEATURE_FLAGS.ENABLE_TACTICAL_DRAWINGS && (
+          <button
+            onClick={() => navigate('/live/draw')}
+            className="bg-purple-500 hover:bg-purple-700 text-white font-bold py-6 px-4 rounded-lg flex items-center justify-center space-x-3"
+          >
+            <Zap className="w-8 h-8" />
+            <div>
+              <div className="text-xl">Draw Play</div>
+              <div className="text-sm opacity-90">Tactical board</div>
+            </div>
+          </button>
+        )}
 
         <button
           onClick={() => navigate('/live/stats')}
@@ -440,6 +482,16 @@ const LiveTracking: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Tracking Mode Selector */}
+      {showModeSelector && (
+        <TrackingModeSelector
+          currentMode={getTrackingMode()}
+          onModeSelect={handleModeSelect}
+          onCancel={() => setShowModeSelector(false)}
+          showCancel={true}
+        />
       )}
     </div>
   );

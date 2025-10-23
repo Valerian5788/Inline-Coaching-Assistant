@@ -86,10 +86,13 @@ export const calculateZoneStats = (shots: Shot[]): ZoneStats[] => {
     center_point: { zone: 'center_point', shots: 0, goals: 0, saves: 0, misses: 0, percentage: 0 }
   };
 
-  shots.forEach(shot => {
+  // Filter out shots excluded from stats for percentage calculations
+  const shotsForStats = shots.filter(shot => !shot.excludeFromStats);
+
+  shotsForStats.forEach(shot => {
     const zone = getRinkZone(shot.x, shot.y);
     zoneData[zone].shots++;
-    
+
     switch (shot.result) {
       case 'goal':
         zoneData[zone].goals++;
@@ -125,10 +128,13 @@ export const calculateNormalizedZoneStats = (normalizedShots: NormalizedShotWith
     center_point: { zone: 'center_point', shots: 0, goals: 0, saves: 0, misses: 0, percentage: 0 }
   };
 
-  normalizedShots.forEach(shot => {
+  // Filter out shots excluded from stats for percentage calculations
+  const shotsForStats = normalizedShots.filter(shot => !shot.excludeFromStats);
+
+  shotsForStats.forEach(shot => {
     const zone = getNormalizedRinkZone(shot.normalizedX, shot.normalizedY);
     zoneData[zone].shots++;
-    
+
     switch (shot.result) {
       case 'goal':
         zoneData[zone].goals++;
@@ -151,12 +157,15 @@ export const calculateNormalizedZoneStats = (normalizedShots: NormalizedShotWith
 };
 
 export const calculateGameStats = (shots: Shot[], games: Game[]): GameStats => {
-  const totalShots = shots.length;
-  const totalGoals = shots.filter(s => s.result === 'goal').length;
-  const totalSaves = shots.filter(s => s.result === 'save').length;
-  const totalMisses = shots.filter(s => s.result === 'miss').length;
-  const totalBlocked = shots.filter(s => s.result === 'blocked').length;
-  
+  // Filter out shots excluded from stats for percentage calculations
+  const shotsForStats = shots.filter(s => !s.excludeFromStats);
+
+  const totalShots = shotsForStats.length;
+  const totalGoals = shotsForStats.filter(s => s.result === 'goal').length;
+  const totalSaves = shotsForStats.filter(s => s.result === 'save').length;
+  const totalMisses = shotsForStats.filter(s => s.result === 'miss').length;
+  const totalBlocked = shotsForStats.filter(s => s.result === 'blocked').length;
+
   const gamesCount = games.length || 1;
   const shotsPerGame = totalShots / gamesCount;
   const goalPercentage = totalShots > 0 ? (totalGoals / totalShots) * 100 : 0;

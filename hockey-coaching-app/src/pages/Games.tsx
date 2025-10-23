@@ -1,23 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { Game, Team, Season, RinkSide, GamePreset } from '../types';
+import type { Game, Team, Season, GamePreset } from '../types';
 import { dbHelpers } from '../db';
 import { useAppStore } from '../stores/appStore';
 import { useGameStore } from '../stores/gameStore';
 import { useUIStore } from '../stores/uiStore';
 import { useAuth } from '../contexts/AuthContext';
-import { 
-  Calendar, 
-  Plus, 
-  Filter, 
-  Play, 
-  Clock, 
-  Archive, 
+import {
+  Calendar,
+  Plus,
+  Filter,
+  Play,
+  Clock,
+  Archive,
   CalendarDays,
   Trophy,
   Trash2,
-  ArrowLeft,
-  ArrowRight,
   Zap,
   Edit,
   X,
@@ -60,8 +58,6 @@ const Games: React.FC = () => {
   const [seasons, setSeasons] = useState<Season[]>([]);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [filteredGames, setFilteredGames] = useState<Game[]>([]);
-  const [isSideSelectionOpen, setIsSideSelectionOpen] = useState(false);
-  const [selectedGameForStart, setSelectedGameForStart] = useState<Game | null>(null);
   const [showPresetModal, setShowPresetModal] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<GamePreset | null>(null);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -242,21 +238,8 @@ const Games: React.FC = () => {
   };
 
   const handleStartLiveTracking = async (game: Game) => {
-    setSelectedGameForStart(game);
-    setIsSideSelectionOpen(true);
-  };
-
-  const handleSideSelection = async (side: RinkSide) => {
-    if (!selectedGameForStart) return;
-    
-    // Update game with initial team side
-    const updatedGame = { ...selectedGameForStart, initialTeamSide: side };
-    await dbHelpers.updateGame(selectedGameForStart.id, { initialTeamSide: side });
-    
-    setIsSideSelectionOpen(false);
-    setSelectedGameForStart(null);
-    
-    await initializeLiveGame(updatedGame);
+    // Initialize game and navigate to /live, side and mode selection happens on tracking page
+    await initializeLiveGame(game);
     navigate('/live');
   };
 
@@ -1419,47 +1402,6 @@ const Games: React.FC = () => {
         </div>
       )}
 
-      {/* Team Side Selection Modal */}
-      {isSideSelectionOpen && selectedGameForStart && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white p-8 rounded-lg w-96">
-            <h3 className="text-xl font-semibold mb-6 text-center">Team Side Selection</h3>
-            <p className="text-center mb-8 text-gray-600">
-              Which side does <strong>{getTeamName(selectedGameForStart.homeTeamId)}</strong> defend first?
-            </p>
-            
-            {/* Rink diagram with side buttons */}
-            <div className="flex space-x-4 mb-6">
-              <button
-                onClick={() => handleSideSelection('left')}
-                className="flex-1 bg-blue-500 hover:bg-blue-600 text-white font-bold py-8 px-4 rounded-lg flex flex-col items-center space-y-2 transition-colors"
-              >
-                <ArrowLeft className="w-8 h-8" />
-                <span className="text-lg">← LEFT</span>
-              </button>
-              <button
-                onClick={() => handleSideSelection('right')}
-                className="flex-1 bg-blue-500 hover:bg-blue-600 text-white font-bold py-8 px-4 rounded-lg flex flex-col items-center space-y-2 transition-colors"
-              >
-                <ArrowRight className="w-8 h-8" />
-                <span className="text-lg">RIGHT →</span>
-              </button>
-            </div>
-            
-            <div className="flex justify-center">
-              <button
-                onClick={() => {
-                  setIsSideSelectionOpen(false);
-                  setSelectedGameForStart(null);
-                }}
-                className="px-4 py-2 text-gray-600 hover:text-gray-800"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

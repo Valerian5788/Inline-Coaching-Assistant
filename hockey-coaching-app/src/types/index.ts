@@ -37,6 +37,8 @@ export interface Season {
 export type GameStatus = 'planned' | 'live' | 'archived';
 export type TeamSide = 'home' | 'away';
 export type RinkSide = 'left' | 'right';
+export type TrackingMode = 'attack' | 'defense' | 'both';
+export type GameSituation = 'even_strength' | 'powerplay' | 'penalty_kill';
 
 export interface Game {
   id: string;
@@ -55,6 +57,7 @@ export interface Game {
   teamSide?: TeamSide; // Which side our team defends in current period
   initialTeamSide?: RinkSide; // Which side of rink team defends first period
   timeoutUsed?: boolean; // Whether timeout has been used
+  trackingMode?: TrackingMode; // Which tracking mode is being used for this game
   userId: string; // Owner of this game
 }
 
@@ -65,10 +68,14 @@ export interface Shot {
   gameId: string;
   period: number;
   timestamp: number;
+  gameTime?: number; // Time in seconds from game start when shot was taken
   x: number; // Rink coordinates
   y: number; // Rink coordinates
   result: ShotResult;
   teamSide: TeamSide;
+  isOpponentShot?: boolean; // true if this is an opponent's shot, false/undefined for our shots
+  excludeFromStats?: boolean; // true if this shot should be excluded from shooting % calculations (e.g., goals tracked in defense mode without shot tracking)
+  gameSituation?: GameSituation; // Powerplay, penalty kill, or even strength
   synced?: boolean; // For local-first sync tracking
 }
 
@@ -83,7 +90,7 @@ export interface GoalAgainst {
   synced?: boolean; // For local-first sync tracking
 }
 
-export type GameEventType = 'period_start' | 'period_end' | 'goal_home' | 'goal_away' | 'timeout' | 'penalty' | 'game_start' | 'game_end' | 'faceoff_won' | 'faceoff_lost' | 'tactical_drawing';
+export type GameEventType = 'period_start' | 'period_end' | 'goal_home' | 'goal_away' | 'timeout' | 'penalty' | 'penalty_end' | 'game_start' | 'game_end' | 'faceoff_won' | 'faceoff_lost' | 'tactical_drawing';
 
 export interface GameEvent {
   id: string;
@@ -97,6 +104,15 @@ export interface GameEvent {
   synced?: boolean; // For local-first sync tracking
 }
 
+export interface Penalty {
+  id: string;
+  type: 'powerplay' | 'penalty_kill';
+  startTime: number; // gameTime when penalty started
+  duration: number; // seconds (120 or 300)
+  expiresAt: number; // gameTime when it expires
+  period: number; // Which period it occurred in
+}
+
 export interface GameState {
   currentGame: Game | null;
   isTracking: boolean;
@@ -107,6 +123,8 @@ export interface GameState {
   shots: Shot[];
   goalsAgainst: GoalAgainst[];
   events: GameEvent[];
+  activePenalties: Penalty[]; // Active penalties
+  currentSituation: GameSituation; // Current game situation
 }
 
 export interface AppState {

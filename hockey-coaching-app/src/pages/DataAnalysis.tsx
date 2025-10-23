@@ -1,12 +1,13 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import type { Team, Season, Game, AnalysisFilters, ShotWithGame, ComparisonMode, AnalysisState } from '../types';
+import type { Team, Season, Game, AnalysisFilters, ShotWithGame, AnalysisState } from '../types';
 import { dbHelpers } from '../db';
 import {
   getFilteredShots,
   getFilteredGames,
   getFilteredNormalizedShots,
   getFilteredGoalsAgainst,
-  calculateGameStats
+  calculateGameStats,
+  getZoneDisplayName
 } from '../lib/utils/analysis';
 import {
   generateSmartInsights,
@@ -40,7 +41,7 @@ const DataAnalysis: React.FC = () => {
   const [filteredShots, setFilteredShots] = useState<ShotWithGame[]>([]);
   const [normalizedShots, setNormalizedShots] = useState<NormalizedShotWithGame[]>([]);
   const [enhancedFilteredShots, setEnhancedFilteredShots] = useState<NormalizedShotWithGame[]>([]);
-  const [normalizedGoalsAgainst, setNormalizedGoalsAgainst] = useState<NormalizedGoalAgainst[]>([]);
+  const [_normalizedGoalsAgainst, setNormalizedGoalsAgainst] = useState<NormalizedGoalAgainst[]>([]);
   const [filteredGames, setFilteredGames] = useState<Game[]>([]);
   const [loading, setLoading] = useState(true);
   const [isFiltersExpanded, setIsFiltersExpanded] = useState(false);
@@ -54,10 +55,10 @@ const DataAnalysis: React.FC = () => {
   });
 
   // Enhanced filter states
-  const [selectedPeriods, setSelectedPeriods] = useState<number[]>([]);
-  const [timeRange, setTimeRange] = useState<{ from?: number; to?: number }>({});
-  const [selectedShotResults, setSelectedShotResults] = useState<ShotWithGame['result'][]>([]);
-  const [scoreSituation, setScoreSituation] = useState<'winning' | 'losing' | 'tied' | 'all'>('all');
+  const [selectedPeriods] = useState<number[]>([]);
+  const [timeRange] = useState<{ from?: number; to?: number }>({});
+  const [selectedShotResults] = useState<ShotWithGame['result'][]>([]);
+  const [scoreSituation] = useState<'winning' | 'losing' | 'tied' | 'all'>('all');
 
   const rinkRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -139,22 +140,6 @@ const DataAnalysis: React.FC = () => {
       goals: stats.goals
     }));
   }, [normalizedShots]);
-
-  const memoizedShotResultData = useMemo(() => [
-    { name: 'Goals', value: memoizedGameStats?.totalGoals || 0, color: '#22c55e' },
-    { name: 'Saves', value: memoizedGameStats?.totalSaves || 0, color: '#3b82f6' },
-    { name: 'Misses', value: memoizedGameStats?.totalMisses || 0, color: '#6b7280' },
-    { name: 'Blocked', value: memoizedGameStats?.totalBlocked || 0, color: '#f97316' }
-  ], [memoizedGameStats]);
-
-  const memoizedZoneChartData = useMemo(() => {
-    return memoizedZoneStats.map(zone => ({
-      zone: getZoneDisplayName(zone.zone),
-      shots: zone.shots,
-      goals: zone.goals,
-      percentage: zone.percentage
-    }));
-  }, [memoizedZoneStats]);
 
   const generateSplashZones = useCallback((shots: NormalizedShotWithGame[], type: 'shot' | 'goal') => {
     if (!canvasRef.current) return null;
@@ -346,9 +331,9 @@ const DataAnalysis: React.FC = () => {
     filters
   ]);
 
-  // Generate heatmap/splash zones when view mode or data changes
+  // Generate heatmap/splash zones when data changes
   useEffect(() => {
-    if (!canvasRef.current || viewMode === 'chart' || normalizedShots.length === 0) return;
+    if (!canvasRef.current || normalizedShots.length === 0) return;
 
     const canvas = canvasRef.current;
     const container = rinkRef.current;
@@ -359,9 +344,8 @@ const DataAnalysis: React.FC = () => {
     canvas.width = Math.max(600, rect.width);
     canvas.height = Math.max(300, rect.height / 2);
 
-    const type = viewMode === 'goal_heatmap' ? 'goal' : 'shot';
-    const visualizationData = generateSplashZones(normalizedShots, type);
-    
+    const visualizationData = generateSplashZones(normalizedShots, 'shot');
+
     if (visualizationData && canvas) {
       const ctx = canvas.getContext('2d');
       if (ctx) {
@@ -369,7 +353,7 @@ const DataAnalysis: React.FC = () => {
         ctx.putImageData(visualizationData, 0, 0);
       }
     }
-  }, [viewMode, normalizedShots, generateSplashZones]);
+  }, [normalizedShots, generateSplashZones]);
 
   const loadInitialData = async () => {
     try {
@@ -411,30 +395,6 @@ const DataAnalysis: React.FC = () => {
     setLoading(false);
   };
 
-  const clearFilters = () => {
-    setFilters({
-      seasonId: '',
-      teamId: '',
-      dateFrom: '',
-      dateTo: '',
-      gameIds: [],
-      periods: [],
-      shotResults: [],
-      scoreSituation: 'all',
-      timeFrom: undefined,
-      timeTo: undefined
-    });
-    setSelectedPeriods([]);
-    setSelectedShotResults([]);
-    setScoreSituation('all');
-    setTimeRange({});
-    setAnalysisState({
-      selectedGameIds: [],
-      comparisonMode: 'overlay',
-      maxGamesForComparison: 10
-    });
-  };
-
   const toggleFilters = () => {
     setIsFiltersExpanded(!isFiltersExpanded);
   };
@@ -452,21 +412,6 @@ const DataAnalysis: React.FC = () => {
     if (analysisState.selectedGameIds.length > 0) count++;
     return count;
   }, [filters, selectedPeriods, selectedShotResults, scoreSituation, timeRange, analysisState.selectedGameIds]);
-
-  // Game selection handlers
-  const handleGameSelectionChange = (gameIds: string[]) => {
-    setAnalysisState(prev => ({ ...prev, selectedGameIds: gameIds }));
-    setFilters(prev => ({ ...prev, gameIds }));
-  };
-
-  const handleComparisonModeChange = (mode: ComparisonMode) => {
-    setAnalysisState(prev => ({ ...prev, comparisonMode: mode }));
-  };
-
-  // Zone interaction handler
-  const handleZoneClick = (zone: string) => {
-    setSelectedZone(selectedZone === zone ? undefined : zone);
-  };
 
   const handleExportPDF = async () => {
     if (!memoizedGameStats || filteredShots.length === 0) {
@@ -508,7 +453,7 @@ const DataAnalysis: React.FC = () => {
       // Add zone-based insights if available
       if (memoizedZoneStats.length > 0) {
         const bestZone = memoizedZoneStats.reduce((max, zone) => zone.percentage > max.percentage ? zone : max);
-        insights.push(`Best shooting zone: ${getZoneDisplayName(bestZone.zone)} with ${bestZone.percentage.toFixed(1)}% success rate`);
+        insights.push(`Best shooting zone: ${getZoneDisplayName(bestZone.zone as any)} with ${bestZone.percentage.toFixed(1)}% success rate`);
       }
 
       const reportData = prepareGameReportData(
@@ -525,73 +470,6 @@ const DataAnalysis: React.FC = () => {
       alert('Failed to export PDF. Please try again.');
     }
   };
-
-  const getShotPosition = (shot: NormalizedShotWithGame) => {
-    if (!rinkRef.current) return { left: '50%', top: '50%' };
-
-    const left = shot.normalizedX * 100; // Convert to percentage
-    const top = shot.normalizedY * 100; // Convert to percentage
-    
-    console.log('DataAnalysis displaying normalized shot:', {
-      original: { x: shot.x, y: shot.y }, 
-      normalized: { x: shot.normalizedX, y: shot.normalizedY },
-      result: shot.result,
-      period: shot.period
-    });
-
-    return {
-      left: `${Math.max(0, Math.min(100, left))}%`,
-      top: `${Math.max(0, Math.min(100, top))}%`
-    };
-  };
-
-
-  const getInsights = () => {
-    if (normalizedShots.length === 0 || memoizedZoneStats.length === 0) return null;
-
-    // Zone analysis
-    const zoneStatsWithNames = memoizedZoneStats.map(zone => ({
-      ...zone,
-      name: getZoneDisplayName(zone.zone)
-    }));
-
-    if (zoneStatsWithNames.length === 0) return null;
-
-    const hottestZone = zoneStatsWithNames.reduce((max, zone) => 
-      zone.shots > max.shots ? zone : max
-    );
-
-    const zonesWithShots = zoneStatsWithNames.filter(zone => zone.shots > 0);
-    const bestSuccessZone = zonesWithShots.length > 0 
-      ? zonesWithShots.reduce((max, zone) => 
-          zone.percentage > max.percentage ? zone : max
-        )
-      : null;
-
-    const coldestZone = zonesWithShots.length > 0
-      ? zonesWithShots.reduce((min, zone) => 
-          zone.shots < min.shots ? zone : min
-        )
-      : null;
-
-    const zonesWithMeaningfulSample = zoneStatsWithNames.filter(zone => zone.shots > 2);
-    const worstSuccessZone = zonesWithMeaningfulSample.length > 0
-      ? zonesWithMeaningfulSample.reduce((min, zone) => 
-          zone.percentage < min.percentage ? zone : min
-        )
-      : null;
-
-    return {
-      hottestZone,
-      bestSuccessZone,
-      coldestZone,
-      worstSuccessZone
-    };
-  };
-
-  // Removed getPeriodBreakdown - now using memoizedPeriodBreakdown
-
-  // Removed shotResultData and zoneChartData - now using memoized versions
 
   if (loading && normalizedShots.length === 0) {
     return (
@@ -701,7 +579,6 @@ const DataAnalysis: React.FC = () => {
                   <AdvancedFilters
                     filters={filters}
                     onFiltersChange={setFilters}
-                    gameCount={filteredGames.length}
                   />
                 </div>
 

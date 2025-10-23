@@ -151,14 +151,14 @@ const TimeBasedFilters: React.FC<TimeBasedFiltersProps> = ({
           <h5 className="text-xs font-medium text-gray-600">Period Comparison</h5>
           <div className="grid grid-cols-2 gap-2">
             <button
-              onClick={() => onPeriodChange([1, 2])}
+              onClick={() => onFiltersChange({ ...filters, periods: [1, 2] })}
               className="px-2 py-1 text-xs bg-gray-50 text-gray-700 rounded hover:bg-gray-100 border"
             >
               1st vs 2nd
             </button>
             {hasOvertime && (
               <button
-                onClick={() => onPeriodChange([2, 3])}
+                onClick={() => onFiltersChange({ ...filters, periods: [2, 3] })}
                 className="px-2 py-1 text-xs bg-gray-50 text-gray-700 rounded hover:bg-gray-100 border"
               >
                 2nd vs OT
