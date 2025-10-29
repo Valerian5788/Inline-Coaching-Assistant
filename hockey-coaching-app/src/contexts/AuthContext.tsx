@@ -9,16 +9,23 @@ import {
   onAuthStateChanged,
   updateProfile
 } from 'firebase/auth';
-import { auth } from '../firebase';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { auth, db } from '../firebase';
 import { initializeFirebaseDefaults } from '../utils/initializeFirebase';
+
+interface UserRole {
+  isAnalyst: boolean;
+}
 
 interface AuthContextType {
   currentUser: User | null;
+  userRole: UserRole;
   loading: boolean;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (email: string, password: string, displayName: string) => Promise<void>;
   logout: () => Promise<void>;
+  updateUserRole: (role: Partial<UserRole>) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -37,7 +44,49 @@ interface AuthProviderProps {
 
 export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [userRole, setUserRole] = useState<UserRole>({ isAnalyst: false });
   const [loading, setLoading] = useState(true);
+
+  // Fetch user role from Firestore
+  const fetchUserRole = async (userId: string): Promise<UserRole> => {
+    try {
+      const userDocRef = doc(db, 'users', userId);
+      const userDoc = await getDoc(userDocRef);
+
+      if (userDoc.exists()) {
+        const data = userDoc.data();
+        return {
+          isAnalyst: data.isAnalyst || false
+        };
+      } else {
+        // Create default user document
+        const defaultRole = { isAnalyst: false };
+        await setDoc(userDocRef, {
+          uid: userId,
+          isAnalyst: false,
+          createdAt: new Date().toISOString()
+        });
+        return defaultRole;
+      }
+    } catch (error) {
+      console.error('Error fetching user role:', error);
+      return { isAnalyst: false };
+    }
+  };
+
+  // Update user role in Firestore
+  const updateUserRole = async (role: Partial<UserRole>): Promise<void> => {
+    if (!currentUser) return;
+
+    try {
+      const userDocRef = doc(db, 'users', currentUser.uid);
+      await setDoc(userDocRef, role, { merge: true });
+      setUserRole(prev => ({ ...prev, ...role }));
+    } catch (error) {
+      console.error('Error updating user role:', error);
+      throw error;
+    }
+  };
 
   const signInWithGoogle = async (): Promise<void> => {
     const provider = new GoogleAuthProvider();
@@ -93,16 +142,21 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setCurrentUser(user);
-      
-      // Initialize Firebase defaults when user first signs in
+
+      // Fetch user role and initialize Firebase defaults when user signs in
       if (user) {
         try {
+          const role = await fetchUserRole(user.uid);
+          setUserRole(role);
           await initializeFirebaseDefaults();
         } catch (error) {
           console.error('Failed to initialize Firebase defaults:', error);
         }
+      } else {
+        // Reset role when user signs out
+        setUserRole({ isAnalyst: false });
       }
-      
+
       setLoading(false);
     });
 
@@ -111,11 +165,13 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const value: AuthContextType = {
     currentUser,
+    userRole,
     loading,
     signInWithGoogle,
     signInWithEmail,
     signUpWithEmail,
-    logout
+    logout,
+    updateUserRole
   };
 
   return (

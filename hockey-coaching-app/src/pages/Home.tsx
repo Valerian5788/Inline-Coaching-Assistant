@@ -4,6 +4,7 @@ import { useAppStore } from '../stores/appStore';
 import { useAuth } from '../contexts/AuthContext';
 import { dbHelpers } from '../db';
 import type { Game, Team } from '../types';
+import { FEATURE_FLAGS } from '../config/featureFlags';
 import { 
   Calendar, 
   Users, 
@@ -101,7 +102,7 @@ const Home: React.FC = () => {
           const gameDate = new Date(nextGame.date);
           setUpcomingGame({
             id: nextGame.id,
-            opponent: nextGame.awayTeamName,
+            opponent: nextGame.awayTeamName || 'TBD',
             date: gameDate,
             time: gameDate.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }),
             location: 'Home Arena' // Could be enhanced with location field
@@ -219,6 +220,7 @@ const Home: React.FC = () => {
     navigate('/games');
   };
 
+  /* Quick Practice feature hidden for MVP focus
   const startQuickPractice = async () => {
     if (!currentSeason || teams.length === 0 || !currentUser) {
       alert('Please create a team and season first');
@@ -246,6 +248,7 @@ const Home: React.FC = () => {
     await dbHelpers.createGame(practiceGame);
     navigate('/games');
   };
+  */
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString('en-US', {
@@ -350,7 +353,7 @@ const Home: React.FC = () => {
       </div>
 
       {/* Quick Actions Section */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-8">
+      <div className={`grid gap-3 sm:gap-4 mb-8 ${FEATURE_FLAGS.ENABLE_TRAINING ? 'grid-cols-2 lg:grid-cols-3' : 'grid-cols-2'}`}>
         <button
           onClick={createQuickGame}
           className="bg-green-500 hover:bg-green-600 active:bg-green-700 text-white font-bold py-4 sm:py-6 px-3 sm:px-4 rounded-lg flex flex-col items-center space-y-2 sm:space-y-3 transition-all transform active:scale-95 min-h-[100px] sm:min-h-[120px] touch-action-manipulation"
@@ -359,13 +362,14 @@ const Home: React.FC = () => {
           <span className="text-sm sm:text-lg text-center leading-tight">Start Game</span>
         </button>
 
-        <button
+        {/* Quick Practice button hidden for MVP focus */}
+        {/* <button
           onClick={startQuickPractice}
           className="bg-blue-500 hover:bg-blue-600 active:bg-blue-700 text-white font-bold py-4 sm:py-6 px-3 sm:px-4 rounded-lg flex flex-col items-center space-y-2 sm:space-y-3 transition-all transform active:scale-95 min-h-[100px] sm:min-h-[120px] touch-action-manipulation"
         >
           <Target className="w-6 h-6 sm:w-8 sm:h-8" />
           <span className="text-sm sm:text-lg text-center leading-tight">Quick Practice</span>
-        </button>
+        </button> */}
 
         <button
           onClick={() => navigate('/games')}
@@ -375,13 +379,16 @@ const Home: React.FC = () => {
           <span className="text-sm sm:text-lg text-center leading-tight">View Schedule</span>
         </button>
 
-        <button
-          onClick={() => navigate('/training')}
-          className="bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white font-bold py-4 sm:py-6 px-3 sm:px-4 rounded-lg flex flex-col items-center space-y-2 sm:space-y-3 transition-all transform active:scale-95 min-h-[100px] sm:min-h-[120px] touch-action-manipulation"
-        >
-          <Zap className="w-6 h-6 sm:w-8 sm:h-8" />
-          <span className="text-sm sm:text-lg text-center leading-tight">Design Drill</span>
-        </button>
+        {/* Training features hidden for MVP - can be re-enabled in featureFlags.ts */}
+        {FEATURE_FLAGS.ENABLE_TRAINING && (
+          <button
+            onClick={() => navigate('/training')}
+            className="bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white font-bold py-4 sm:py-6 px-3 sm:px-4 rounded-lg flex flex-col items-center space-y-2 sm:space-y-3 transition-all transform active:scale-95 min-h-[100px] sm:min-h-[120px] touch-action-manipulation"
+          >
+            <Zap className="w-6 h-6 sm:w-8 sm:h-8" />
+            <span className="text-sm sm:text-lg text-center leading-tight">Design Drill</span>
+          </button>
+        )}
       </div>
       {/* Today's Overview */}
       {(upcomingGame && isToday(upcomingGame.date.toISOString())) || (lastGame && isToday(lastGame.date)) ? (

@@ -1,10 +1,8 @@
-import React, { useRef, useEffect } from 'react';
-import { Shield, Crosshair } from 'lucide-react';
+import React, { useRef, useState, useEffect } from 'react';
+import { Shield, Crosshair, Flame, Circle } from 'lucide-react';
 import type { ComparisonMode } from '../../types';
-import type {
-  GameComparisonData,
-  NormalizedShotWithGame
-} from '../../utils/shotNormalization';
+import type { NormalizedShotWithGame } from '../../utils/shotNormalization';
+import type { GameComparisonData } from '../../lib/utils/enhancedAnalysis';
 import { getEnhancedShotColor } from '../../lib/utils/analysis';
 
 interface MultiRinkVisualizationProps {
@@ -23,6 +21,7 @@ const MultiRinkVisualization: React.FC<MultiRinkVisualizationProps> = ({
   className = ''
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [visualizationMode, setVisualizationMode] = useState<'dots' | 'heatmap'>('dots');
 
   // Single rink component for reuse
   const RinkDisplay: React.FC<{
@@ -33,6 +32,53 @@ const MultiRinkVisualization: React.FC<MultiRinkVisualizationProps> = ({
     opacity?: number;
     showLabels?: boolean;
   }> = ({ shots, title, subtitle, color, opacity = 1, showLabels = true }) => {
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+
+    // Generate heatmap on canvas
+    useEffect(() => {
+      if (visualizationMode !== 'heatmap' || !canvasRef.current) return;
+
+      const canvas = canvasRef.current;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      // Clear canvas
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (shots.length === 0) return;
+
+      // Create heatmap using radial gradients
+      shots.forEach(shot => {
+        const x = shot.normalizedX * canvas.width;
+        const y = shot.normalizedY * canvas.height;
+        const radius = 40; // Heatmap radius
+
+        // Create radial gradient
+        const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+
+        // Color based on shot result
+        let r, g, b;
+        if (shot.result === 'goal') {
+          r = 34; g = 197; b = 94; // Green for goals
+        } else if (shot.result === 'save') {
+          r = 59; g = 130; b = 246; // Blue for saves
+        } else if (shot.result === 'miss') {
+          r = 156; g = 163; b = 175; // Gray for misses
+        } else {
+          r = 251; g = 146; b = 60; // Orange for blocked
+        }
+
+        gradient.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.6)`);
+        gradient.addColorStop(0.5, `rgba(${r}, ${g}, ${b}, 0.3)`);
+        gradient.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+
+        ctx.fillStyle = gradient;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, 2 * Math.PI);
+        ctx.fill();
+      });
+    }, [shots, visualizationMode]);
+
     return (
       <div className="relative">
         {/* Header */}
@@ -76,8 +122,19 @@ const MultiRinkVisualization: React.FC<MultiRinkVisualizationProps> = ({
             </div>
           )}
 
-          {/* Shot Overlays */}
-          {shots.map((shot, index) => {
+          {/* Heatmap Canvas */}
+          {visualizationMode === 'heatmap' && (
+            <canvas
+              ref={canvasRef}
+              width={600}
+              height={300}
+              className="absolute inset-0 w-full h-full"
+              style={{ pointerEvents: 'none' }}
+            />
+          )}
+
+          {/* Shot Dots (only in dots mode) */}
+          {visualizationMode === 'dots' && shots.map((shot, index) => {
             const shotColor = color || getEnhancedShotColor(shot.result, shot.dangerLevel);
 
             return (
@@ -115,7 +172,7 @@ const MultiRinkVisualization: React.FC<MultiRinkVisualizationProps> = ({
           <div className="space-y-4">
             <RinkDisplay
               shots={gameComparisons.flatMap(game =>
-                game.shots.map(shot => ({ ...shot, gameColor: game.color }))
+                game.shots.map((shot: NormalizedShotWithGame) => ({ ...shot, gameColor: game.color }))
               )}
               title="Overlay Comparison"
               subtitle={`${gameComparisons.length} games combined`}
@@ -123,7 +180,7 @@ const MultiRinkVisualization: React.FC<MultiRinkVisualizationProps> = ({
 
             {/* Legend for overlay mode */}
             <div className="flex flex-wrap justify-center gap-3 mt-4">
-              {gameComparisons.map((game, index) => (
+              {gameComparisons.map((game) => (
                 <div key={game.gameId} className="flex items-center space-x-2">
                   <div
                     className="w-3 h-3 rounded-full border border-white"
@@ -181,6 +238,34 @@ const MultiRinkVisualization: React.FC<MultiRinkVisualizationProps> = ({
 
   return (
     <div ref={containerRef} className={`w-full ${className}`}>
+      {/* Visualization Mode Toggle */}
+      <div className="flex justify-end mb-4">
+        <div className="flex bg-gray-100 rounded-lg p-1">
+          <button
+            onClick={() => setVisualizationMode('dots')}
+            className={`px-3 py-2 rounded-md transition-colors flex items-center space-x-2 ${
+              visualizationMode === 'dots'
+                ? 'bg-white shadow-sm text-blue-600 font-medium'
+                : 'text-gray-600 hover:text-gray-800'
+            }`}
+          >
+            <Circle className="w-4 h-4" />
+            <span className="text-sm">Dots</span>
+          </button>
+          <button
+            onClick={() => setVisualizationMode('heatmap')}
+            className={`px-3 py-2 rounded-md transition-colors flex items-center space-x-2 ${
+              visualizationMode === 'heatmap'
+                ? 'bg-white shadow-sm text-orange-600 font-medium'
+                : 'text-gray-600 hover:text-gray-800'
+            }`}
+          >
+            <Flame className="w-4 h-4" />
+            <span className="text-sm">Heatmap</span>
+          </button>
+        </div>
+      </div>
+
       {renderVisualization()}
 
       {/* Shot legend - always show for reference */}

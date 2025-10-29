@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import type { GameState, Game, Shot, GoalAgainst, TeamSide, GameEvent, GameEventType } from '../types';
+import type { GameState, Game, Shot, GoalAgainst, TeamSide, GameEvent, GameEventType, TrackingScope, Penalty, GameSituation, Faceoff, FaceoffZone } from '../types';
 import { dbHelpers } from '../db';
 
 interface GameStore extends GameState {
@@ -11,15 +11,17 @@ interface GameStore extends GameState {
     shots: boolean;
     goalsAgainst: boolean;
     events: boolean;
+    faceoffs: boolean;
     gameState: boolean;
   };
   lastSyncTime: number | null;
   isSyncing: boolean;
   // Last action tracking for undo (30 second window)
   lastAction: {
-    type: 'shot' | 'goal_against' | 'faceoff_win' | 'faceoff_loss';
+    type: 'shot' | 'goal_against' | 'faceoff_win' | 'faceoff_loss' | 'penalty';
     timestamp: number;
     wasGoal?: boolean; // For shots that resulted in goals
+    penaltyId?: string; // For penalty undo
   } | null;
   // Actions
   setCurrentGame: (game: Game | null) => void;
@@ -53,9 +55,21 @@ interface GameStore extends GameState {
   canUndo: () => boolean;
   // Timeout management
   useTimeout: () => Promise<void>;
-  // Faceoff tracking
+  // Faceoff tracking (legacy - basic win/loss)
   addFaceoffWin: () => Promise<void>;
   addFaceoffLoss: () => Promise<void>;
+  // Faceoff tracking (enhanced - with zones)
+  addFaceoff: (zone: FaceoffZone, won: boolean) => Promise<void>;
+  setPendingFaceoffZone: (zone: FaceoffZone | null) => void;
+  // Tracking mode management
+  setTrackingMode: (mode: TrackingScope) => Promise<void>;
+  getTrackingMode: () => TrackingScope;
+  // Penalty management
+  startPenalty: (type: 'powerplay' | 'penalty_kill', duration: number) => Promise<void>;
+  endPenalty: (penaltyId: string) => Promise<void>;
+  getCurrentSituation: () => GameSituation;
+  checkPenaltyExpiry: () => void;
+  getActivePenalty: () => Penalty | null;
 }
 
 export const useGameStore = create<GameStore>()(
@@ -71,12 +85,16 @@ export const useGameStore = create<GameStore>()(
       shots: [],
       goalsAgainst: [],
       events: [],
+      faceoffs: [],
+      activePenalties: [],
+      currentSituation: 'even_strength',
       timerInterval: null,
       // Local-first sync state
       pendingChanges: {
         shots: false,
         goalsAgainst: false,
         events: false,
+        faceoffs: false,
         gameState: false
       },
       lastSyncTime: null,
@@ -105,6 +123,9 @@ export const useGameStore = create<GameStore>()(
             const currentPeriod = currentGame.currentPeriod || 1;
             const periodStartTime = (currentPeriod - 1) * periodLength;
             const periodElapsed = newGameTime - periodStartTime;
+
+            // Check for penalty expiry
+            get().checkPenaltyExpiry();
 
             // Auto-pause when period ends
             if (periodElapsed >= periodLength) {
@@ -157,6 +178,7 @@ export const useGameStore = create<GameStore>()(
           shots,
           goalsAgainst,
           events,
+          faceoffs,
           pendingChanges,
           isSyncing
         } = get();
@@ -216,6 +238,22 @@ export const useGameStore = create<GameStore>()(
             }
           }
 
+          // Sync faceoffs
+          if (pendingChanges.faceoffs && faceoffs.length > 0) {
+            const unsyncedFaceoffs = faceoffs.filter((faceoff: any) => !faceoff.synced);
+            if (unsyncedFaceoffs.length > 0) {
+              await Promise.all(
+                unsyncedFaceoffs.map((faceoff: any) => {
+                  const { synced, ...faceoffToSync } = faceoff;
+                  return dbHelpers.createFaceoff(faceoffToSync);
+                })
+              );
+              // Mark faceoffs as synced
+              const syncedFaceoffs = faceoffs.map((faceoff: any) => ({ ...faceoff, synced: true }));
+              set({ faceoffs: syncedFaceoffs });
+            }
+          }
+
           // Sync game state
           if (pendingChanges.gameState) {
             const gameUpdates: any = {
@@ -239,6 +277,7 @@ export const useGameStore = create<GameStore>()(
               shots: false,
               goalsAgainst: false,
               events: false,
+              faceoffs: false,
               gameState: false
             },
             lastSyncTime: Date.now(),
@@ -262,7 +301,7 @@ export const useGameStore = create<GameStore>()(
           gameId: currentGame.id,
           timestamp: Date.now(),
           synced: false, // Mark as unsynced
-          ...shotData
+          ...shotData // gameTime is now passed from ShotTracking component
         };
 
         // Store locally only - Firebase sync happens later
@@ -378,6 +417,7 @@ export const useGameStore = create<GameStore>()(
             shots: false,
             goalsAgainst: false,
             events: false,
+            faceoffs: false,
             gameState: true // Game status changed to 'live'
           }
         });
@@ -525,7 +565,14 @@ export const useGameStore = create<GameStore>()(
         const newScore = (currentGame.homeScore || 0) + 1;
         await get().updateGameScore(newScore, currentGame.awayScore || 0);
         await get().addGameEvent('goal_home', `Home team goal (${newScore}-${currentGame.awayScore || 0})`);
-        
+
+        // Check if we should end powerplay (2min minor only)
+        const penalty = get().getActivePenalty();
+        if (penalty && penalty.type === 'powerplay' && penalty.duration === 120) {
+          // 2-minute powerplay goal - end the penalty
+          await get().endPenalty(penalty.id);
+        }
+
         // Pause tracking on goal
         get().pauseTracking();
       },
@@ -537,7 +584,14 @@ export const useGameStore = create<GameStore>()(
         const newScore = (currentGame.awayScore || 0) + 1;
         await get().updateGameScore(currentGame.homeScore || 0, newScore);
         await get().addGameEvent('goal_away', `Away team goal (${currentGame.homeScore || 0}-${newScore})`);
-        
+
+        // Check if we should end penalty kill (2min minor only)
+        const penalty = get().getActivePenalty();
+        if (penalty && penalty.type === 'penalty_kill' && penalty.duration === 120) {
+          // 2-minute penalty kill goal against - end the penalty
+          await get().endPenalty(penalty.id);
+        }
+
         // Pause tracking on goal
         get().pauseTracking();
       },
@@ -584,6 +638,74 @@ export const useGameStore = create<GameStore>()(
         });
       },
 
+      // Enhanced faceoff tracking with zones
+      addFaceoff: async (zone: FaceoffZone, won: boolean) => {
+        const {
+          currentGame,
+          gameTime,
+          faceoffs,
+          getCurrentSituation,
+          pendingChanges
+        } = get();
+
+        if (!currentGame) {
+          console.error('Cannot add faceoff - no active game');
+          return;
+        }
+
+        // Determine team side for this period
+        const period = currentGame.currentPeriod || 1;
+
+        // Calculate which side team defends (for normalization)
+        let defendingSide: 'left' | 'right';
+        if (period === 1) {
+          defendingSide = currentGame.initialTeamSide === 'left' ? 'left' : 'right';
+        } else if (period === 2) {
+          // Switch sides in period 2
+          defendingSide = currentGame.initialTeamSide === 'left' ? 'right' : 'left';
+        } else {
+          // Period 3+ (OT), back to original side
+          defendingSide = currentGame.initialTeamSide === 'left' ? 'left' : 'right';
+        }
+
+        const faceoff: Faceoff = {
+          id: `faceoff_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+          gameId: currentGame.id,
+          zone,
+          teamSide: defendingSide,
+          winningTeamId: won ? currentGame.homeTeamId : null, // null = opponent won
+          gameSituation: getCurrentSituation(),
+          period,
+          gameTime,
+          timestamp: Date.now(),
+          synced: false,
+          userId: currentGame.userId
+        };
+
+        // Update state
+        set({
+          faceoffs: [...faceoffs, faceoff],
+          pendingChanges: { ...pendingChanges, faceoffs: true },
+          pendingFaceoffZone: null, // Clear pending zone
+          lastAction: {
+            type: won ? 'faceoff_win' : 'faceoff_loss',
+            timestamp: Date.now()
+          }
+        });
+
+        // Also add as event for backward compatibility
+        await get().addGameEvent(
+          won ? 'faceoff_won' : 'faceoff_lost',
+          `Faceoff ${won ? 'won' : 'lost'} at ${zone.replace('_', ' ')}`
+        );
+
+        console.log(`Faceoff recorded: ${zone}, ${won ? 'won' : 'lost'}`);
+      },
+
+      setPendingFaceoffZone: (zone: FaceoffZone | null) => {
+        set({ pendingFaceoffZone: zone });
+      },
+
       // Enhanced undo functionality
       canUndo: () => {
         const { lastAction } = get();
@@ -623,14 +745,23 @@ export const useGameStore = create<GameStore>()(
 
               // If shot was a goal, revert score
               if (lastAction.wasGoal && lastShot.result === 'goal') {
-                const newHomeScore = Math.max(0, (currentGame.homeScore || 0) - 1);
-                updateState.currentGame = { ...currentGame, homeScore: newHomeScore };
+                // Determine if it was our goal or opponent goal based on isOpponentShot field
+                if (lastShot.isOpponentShot) {
+                  // It was opponent's goal, so revert away score
+                  const newAwayScore = Math.max(0, (currentGame.awayScore || 0) - 1);
+                  updateState.currentGame = { ...currentGame, awayScore: newAwayScore };
+                } else {
+                  // It was our goal, so revert home score
+                  const newHomeScore = Math.max(0, (currentGame.homeScore || 0) - 1);
+                  updateState.currentGame = { ...currentGame, homeScore: newHomeScore };
+                }
                 updateState.pendingChanges.gameState = true;
 
                 // Remove the goal event from events
                 let goalEventIndex = -1;
+                const goalEventType = lastShot.isOpponentShot ? 'goal_away' : 'goal_home';
                 for (let i = events.length - 1; i >= 0; i--) {
-                  if (events[i].type === 'goal_home' &&
+                  if (events[i].type === goalEventType &&
                       Math.abs(events[i].timestamp - lastShot.timestamp) < 1000) {
                     goalEventIndex = i;
                     break;
@@ -714,6 +845,32 @@ export const useGameStore = create<GameStore>()(
               }
               break;
 
+            case 'penalty':
+              // Remove penalty by ID
+              if (!lastAction.penaltyId) return false;
+
+              const { activePenalties } = get();
+              updateState.activePenalties = activePenalties.filter(p => p.id !== lastAction.penaltyId);
+              updateState.currentSituation = 'even_strength';
+
+              // Remove penalty event
+              let penaltyEventIndex = -1;
+              for (let i = events.length - 1; i >= 0; i--) {
+                if (events[i].type === 'penalty' &&
+                    events[i].data?.penaltyId === lastAction.penaltyId) {
+                  penaltyEventIndex = i;
+                  break;
+                }
+              }
+              if (penaltyEventIndex >= 0) {
+                updateState.events = [
+                  ...events.slice(0, penaltyEventIndex),
+                  ...events.slice(penaltyEventIndex + 1)
+                ];
+                updateState.pendingChanges = { ...pendingChanges, events: true };
+              }
+              break;
+
             default:
               return false;
           }
@@ -725,6 +882,100 @@ export const useGameStore = create<GameStore>()(
           console.error('Undo failed:', error);
           return false;
         }
+      },
+
+      // Tracking scope management
+      setTrackingMode: async (mode: TrackingScope) => {
+        const { currentGame, pendingChanges } = get();
+        if (!currentGame) return;
+
+        const updatedGame = { ...currentGame, trackingScope: mode };  // RENAMED: trackingMode -> trackingScope
+
+        // Store locally only - Firebase sync happens later
+        set({
+          currentGame: updatedGame,
+          pendingChanges: { ...pendingChanges, gameState: true }
+        });
+      },
+
+      getTrackingMode: () => {
+        const { currentGame } = get();
+        return currentGame?.trackingScope || 'attack';
+      },
+
+      // Penalty management
+      startPenalty: async (type: 'powerplay' | 'penalty_kill', duration: number) => {
+        const { currentGame, gameTime, activePenalties, pauseTracking } = get();
+        if (!currentGame) return;
+
+        // Pause the timer (ref whistle)
+        pauseTracking();
+
+        // Create new penalty
+        const penalty: Penalty = {
+          id: crypto.randomUUID(),
+          type,
+          startTime: gameTime,
+          duration,
+          expiresAt: gameTime + duration,
+          period: currentGame.currentPeriod || 1
+        };
+
+        // Add penalty to state
+        set({
+          activePenalties: [...activePenalties, penalty],
+          currentSituation: type === 'powerplay' ? 'powerplay' : 'penalty_kill',
+          lastAction: {
+            type: 'penalty',
+            timestamp: Date.now(),
+            penaltyId: penalty.id
+          }
+        });
+
+        // Add penalty event
+        await get().addGameEvent('penalty', `${type === 'powerplay' ? 'Powerplay' : 'Penalty Kill'} started (${duration / 60}min)`, {
+          penaltyId: penalty.id,
+          penaltyType: type,
+          duration
+        });
+      },
+
+      endPenalty: async (penaltyId: string) => {
+        const { activePenalties } = get();
+
+        // Remove penalty from active list
+        const updatedPenalties = activePenalties.filter(p => p.id !== penaltyId);
+
+        set({
+          activePenalties: updatedPenalties,
+          currentSituation: 'even_strength'
+        });
+
+        // Add penalty end event
+        await get().addGameEvent('penalty_end', 'Penalty ended', { penaltyId });
+      },
+
+      getCurrentSituation: (): GameSituation => {
+        return get().currentSituation;
+      },
+
+      checkPenaltyExpiry: () => {
+        const { activePenalties, gameTime } = get();
+
+        // Check if any penalties have expired
+        const expiredPenalties = activePenalties.filter(p => gameTime >= p.expiresAt);
+
+        if (expiredPenalties.length > 0) {
+          // End all expired penalties
+          expiredPenalties.forEach(penalty => {
+            get().endPenalty(penalty.id);
+          });
+        }
+      },
+
+      getActivePenalty: (): Penalty | null => {
+        const { activePenalties } = get();
+        return activePenalties.length > 0 ? activePenalties[0] : null;
       }
     }),
     {

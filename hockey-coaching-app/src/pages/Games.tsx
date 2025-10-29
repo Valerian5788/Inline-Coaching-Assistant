@@ -1,23 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { Game, Team, Season, RinkSide, GamePreset } from '../types';
+import type { Game, Team, Season, GamePreset, AnalysisMode } from '../types';
 import { dbHelpers } from '../db';
 import { useAppStore } from '../stores/appStore';
 import { useGameStore } from '../stores/gameStore';
 import { useUIStore } from '../stores/uiStore';
 import { useAuth } from '../contexts/AuthContext';
-import { 
-  Calendar, 
-  Plus, 
-  Filter, 
-  Play, 
-  Clock, 
-  Archive, 
+import GameAnalysisForm, { type GameAnalysisFormData } from '../components/GameAnalysisForm';
+import {
+  Calendar,
+  Plus,
+  Filter,
+  Play,
+  Clock,
+  Archive,
   CalendarDays,
   Trophy,
   Trash2,
-  ArrowLeft,
-  ArrowRight,
   Zap,
   Edit,
   X,
@@ -59,9 +58,8 @@ const Games: React.FC = () => {
   const [teams, setTeams] = useState<Team[]>([]);
   const [seasons, setSeasons] = useState<Season[]>([]);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [analysisMode, setAnalysisMode] = useState<AnalysisMode>('own_team');
   const [filteredGames, setFilteredGames] = useState<Game[]>([]);
-  const [isSideSelectionOpen, setIsSideSelectionOpen] = useState(false);
-  const [selectedGameForStart, setSelectedGameForStart] = useState<Game | null>(null);
   const [showPresetModal, setShowPresetModal] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<GamePreset | null>(null);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -116,7 +114,7 @@ const Games: React.FC = () => {
     setCreateGameExpanded,
     setActiveFilterCount
   } = useUIStore();
-  const { currentUser } = useAuth();
+  const { currentUser, userRole } = useAuth();
 
   useEffect(() => {
     loadData();
@@ -186,9 +184,9 @@ const Games: React.FC = () => {
     let filtered = [...games];
 
     if (filters.team) {
-      filtered = filtered.filter(game => 
-        game.homeTeamId === filters.team || 
-        game.awayTeamName.toLowerCase().includes(filters.team.toLowerCase())
+      filtered = filtered.filter(game =>
+        game.homeTeamId === filters.team ||
+        game.awayTeamName?.toLowerCase().includes(filters.team.toLowerCase())
       );
     }
 
@@ -226,6 +224,7 @@ const Games: React.FC = () => {
       awayTeamName: gameForm.awayTeamName,
       date: gameDateTime,
       status: 'planned',
+      analysisMode: 'own_team',
       seasonId: gameForm.seasonId,
       periods: gameForm.periods,
       periodMinutes: gameForm.periodMinutes,
@@ -241,29 +240,46 @@ const Games: React.FC = () => {
     loadData();
   };
 
-  const handleStartLiveTracking = async (game: Game) => {
-    setSelectedGameForStart(game);
-    setIsSideSelectionOpen(true);
+  const handleCreateGameAnalysis = async (formData: GameAnalysisFormData) => {
+    if (!currentUser) return;
+
+    const gameDateTime = new Date(`${formData.date}T${formData.time}`).toISOString();
+
+    const newGame: Game = {
+      id: crypto.randomUUID(),
+      homeTeamId: formData.homeTeamId,
+      awayTeamId: formData.awayTeamId,
+      date: gameDateTime,
+      status: 'planned',
+      analysisMode: 'game_analysis',
+      trackedTeam: formData.trackedTeam,
+      trackingScope: formData.trackingScope, // RENAMED: trackingMode -> trackingScope
+      ...(formData.tags.length > 0 && { tags: formData.tags }), // Only include if has tags
+      ...(formData.league.trim() && { league: formData.league.trim() }), // Only include if not empty
+      periods: formData.periods,
+      periodMinutes: formData.periodMinutes,
+      hasOvertime: formData.hasOvertime,
+      homeScore: 0,
+      awayScore: 0,
+      userId: currentUser.uid
+    };
+
+    await dbHelpers.createGame(newGame);
+    setIsCreateOpen(false);
+    setAnalysisMode('own_team'); // Reset mode
+    loadData();
   };
 
-  const handleSideSelection = async (side: RinkSide) => {
-    if (!selectedGameForStart) return;
-    
-    // Update game with initial team side
-    const updatedGame = { ...selectedGameForStart, initialTeamSide: side };
-    await dbHelpers.updateGame(selectedGameForStart.id, { initialTeamSide: side });
-    
-    setIsSideSelectionOpen(false);
-    setSelectedGameForStart(null);
-    
-    await initializeLiveGame(updatedGame);
+  const handleStartLiveTracking = async (game: Game) => {
+    // Initialize game and navigate to /live, side and mode selection happens on tracking page
+    await initializeLiveGame(game);
     navigate('/live');
   };
 
   const handleDeleteGame = async (gameId: string) => {
     const game = games.find(g => g.id === gameId);
-    const gameName = game ? `${getTeamName(game.homeTeamId)} vs ${game.awayTeamName}` : 'this game';
-    
+    const gameName = game ? `${getTeamName(game.homeTeamId)} vs ${getAwayTeamName(game)}` : 'this game';
+
     if (confirm(`Delete game "${gameName}"?\n\nThis will permanently delete the game and all its data (shots, events, etc.).`)) {
       await dbHelpers.deleteGame(gameId);
       loadData();
@@ -461,10 +477,10 @@ const Games: React.FC = () => {
     setSelectedGameForEdit(game);
     setGameForm({
       homeTeamId: game.homeTeamId,
-      awayTeamName: game.awayTeamName,
+      awayTeamName: game.awayTeamName || '',
       date: new Date(game.date).toISOString().split('T')[0],
       time: new Date(game.date).toTimeString().slice(0, 5),
-      seasonId: game.seasonId,
+      seasonId: game.seasonId || '',
       periods: game.periods,
       periodMinutes: game.periodMinutes,
       hasOvertime: game.hasOvertime || false,
@@ -518,7 +534,17 @@ const Games: React.FC = () => {
     return team ? team.name : 'Unknown Team';
   };
 
-  const getSeasonName = (seasonId: string) => {
+  const getAwayTeamName = (game: Game) => {
+    // For game_analysis mode, get team name from awayTeamId
+    if (game.analysisMode === 'game_analysis' && game.awayTeamId) {
+      return getTeamName(game.awayTeamId);
+    }
+    // For own_team mode, use awayTeamName string
+    return game.awayTeamName || 'Unknown';
+  };
+
+  const getSeasonName = (seasonId?: string) => {
+    if (!seasonId) return 'No Season';
     const season = seasons.find(s => s.id === seasonId);
     return season ? season.name : 'Unknown Season';
   };
@@ -582,7 +608,7 @@ const Games: React.FC = () => {
               <span className="text-xs text-gray-500">{getSeasonName(game.seasonId)}</span>
             </div>
             <h3 className="text-lg font-semibold">
-              {getTeamName(game.homeTeamId)} vs {game.awayTeamName}
+              {getTeamName(game.homeTeamId)} vs {getAwayTeamName(game)}
             </h3>
           </div>
           <div className="flex space-x-1">
@@ -997,134 +1023,197 @@ const Games: React.FC = () => {
 
       {/* Create Game Modal */}
       {isCreateOpen && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white p-6 rounded-lg w-96 max-h-screen overflow-y-auto">
-            <h3 className="text-lg font-semibold mb-4">Create New Game</h3>
-            <form onSubmit={handleCreateGame}>
-              <div className="mb-4">
-                <label className="block text-sm font-medium mb-2">Home Team</label>
-                <select
-                  value={gameForm.homeTeamId}
-                  onChange={(e) => setGameForm({ ...gameForm, homeTeamId: e.target.value })}
-                  className="w-full p-2 border rounded"
-                  required
-                >
-                  <option value="">Select home team</option>
-                  {teams.map(team => (
-                    <option key={team.id} value={team.id}>{team.name}</option>
-                  ))}
-                </select>
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg w-full max-w-3xl max-h-[90vh] overflow-y-auto">
+            {/* Mode Toggle - Only for Analysts */}
+            {userRole.isAnalyst && (
+              <div className="bg-gray-100 p-4 rounded-t-lg border-b">
+                <div className="flex items-center justify-center space-x-2">
+                  <button
+                    type="button"
+                    onClick={() => setAnalysisMode('own_team')}
+                    className={`px-6 py-2 rounded-lg font-medium transition-all ${
+                      analysisMode === 'own_team'
+                        ? 'bg-blue-600 text-white shadow-md'
+                        : 'bg-white text-gray-700 hover:bg-gray-200'
+                    }`}
+                  >
+                    Own Team
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAnalysisMode('game_analysis')}
+                    className={`px-6 py-2 rounded-lg font-medium transition-all ${
+                      analysisMode === 'game_analysis'
+                        ? 'bg-purple-600 text-white shadow-md'
+                        : 'bg-white text-gray-700 hover:bg-gray-200'
+                    }`}
+                  >
+                    🎯 Game Analysis
+                  </button>
+                </div>
               </div>
+            )}
 
-              <div className="mb-4">
-                <label className="block text-sm font-medium mb-2">Away Team</label>
-                <input
-                  type="text"
-                  value={gameForm.awayTeamName}
-                  onChange={(e) => setGameForm({ ...gameForm, awayTeamName: e.target.value })}
-                  className="w-full p-2 border rounded"
-                  placeholder="Enter away team name"
-                  required
+            {/* Conditional Forms */}
+            {analysisMode === 'game_analysis' ? (
+              <div className="p-6">
+                <GameAnalysisForm
+                  teams={teams}
+                  onSubmit={handleCreateGameAnalysis}
+                  onCancel={() => {
+                    setIsCreateOpen(false);
+                    setAnalysisMode('own_team');
+                  }}
+                  onTeamCreated={async () => {
+                    // Reload teams without full page refresh
+                    const allTeams = await dbHelpers.getAllTeams();
+                    setTeams(allTeams);
+                  }}
                 />
               </div>
-
-              <div className="grid grid-cols-2 gap-4 mb-4">
-                <div>
-                  <label className="block text-sm font-medium mb-2">Date</label>
-                  <input
-                    type="date"
-                    value={gameForm.date}
-                    onChange={(e) => setGameForm({ ...gameForm, date: e.target.value })}
-                    className="w-full p-2 border rounded"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium mb-2">Time</label>
-                  <input
-                    type="time"
-                    value={gameForm.time}
-                    onChange={(e) => setGameForm({ ...gameForm, time: e.target.value })}
-                    className="w-full p-2 border rounded"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="mb-4">
-                <label className="block text-sm font-medium mb-2">Season</label>
-                <select
-                  value={gameForm.seasonId}
-                  onChange={(e) => setGameForm({ ...gameForm, seasonId: e.target.value })}
-                  className="w-full p-2 border rounded"
-                  required
-                >
-                  <option value="">Select season</option>
-                  {seasons.map(season => (
-                    <option key={season.id} value={season.id}>{season.name}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4 mb-4">
-                <div>
-                  <label className="block text-sm font-medium mb-2">Periods</label>
-                  <select
-                    value={gameForm.periods}
-                    onChange={(e) => setGameForm({ ...gameForm, periods: parseInt(e.target.value) })}
-                    className="w-full p-2 border rounded"
+            ) : (
+              <div className="p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-xl font-bold text-gray-900">Create New Game</h3>
+                  <button
+                    onClick={() => {
+                      setIsCreateOpen(false);
+                      resetForm();
+                    }}
+                    className="text-gray-400 hover:text-gray-600"
                   >
-                    <option value={2}>2 Periods</option>
-                    <option value={3}>3 Periods</option>
-                  </select>
+                    <X className="w-5 h-5" />
+                  </button>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium mb-2">Minutes/Period</label>
-                  <select
-                    value={gameForm.periodMinutes}
-                    onChange={(e) => setGameForm({ ...gameForm, periodMinutes: parseInt(e.target.value) })}
-                    className="w-full p-2 border rounded"
-                  >
-                    <option value={5}>5 minutes</option>
-                    <option value={10}>10 minutes</option>
-                    <option value={15}>15 minutes</option>
-                    <option value={20}>20 minutes</option>
-                    <option value={25}>25 minutes</option>
-                  </select>
-                </div>
-              </div>
 
-              <div className="mb-4">
-                <label className="flex items-center">
-                  <input
-                    type="checkbox"
-                    checked={gameForm.hasOvertime}
-                    onChange={(e) => setGameForm({ ...gameForm, hasOvertime: e.target.checked })}
-                    className="mr-2"
-                  />
-                  <span className="text-sm font-medium">Enable Overtime</span>
-                </label>
-              </div>
+                <form onSubmit={handleCreateGame} className="space-y-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">Home Team</label>
+                    <select
+                      value={gameForm.homeTeamId}
+                      onChange={(e) => setGameForm({ ...gameForm, homeTeamId: e.target.value })}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      required
+                    >
+                      <option value="">Select home team</option>
+                      {teams.filter(t => !t.teamType || t.teamType === 'own').map(team => (
+                        <option key={team.id} value={team.id}>{team.name}</option>
+                      ))}
+                    </select>
+                  </div>
 
-              <div className="flex space-x-2">
-                <button
-                  type="submit"
-                  className="flex-1 bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded"
-                >
-                  Create Game
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsCreateOpen(false);
-                    resetForm();
-                  }}
-                  className="flex-1 bg-gray-500 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded"
-                >
-                  Cancel
-                </button>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">Away Team</label>
+                    <input
+                      type="text"
+                      value={gameForm.awayTeamName}
+                      onChange={(e) => setGameForm({ ...gameForm, awayTeamName: e.target.value })}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      placeholder="Enter away team name"
+                      required
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">Date</label>
+                      <input
+                        type="date"
+                        value={gameForm.date}
+                        onChange={(e) => setGameForm({ ...gameForm, date: e.target.value })}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">Time</label>
+                      <input
+                        type="time"
+                        value={gameForm.time}
+                        onChange={(e) => setGameForm({ ...gameForm, time: e.target.value })}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">Season</label>
+                    <select
+                      value={gameForm.seasonId}
+                      onChange={(e) => setGameForm({ ...gameForm, seasonId: e.target.value })}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      required
+                    >
+                      <option value="">Select season</option>
+                      {seasons.map(season => (
+                        <option key={season.id} value={season.id}>{season.name}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">Periods</label>
+                      <select
+                        value={gameForm.periods}
+                        onChange={(e) => setGameForm({ ...gameForm, periods: parseInt(e.target.value) })}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      >
+                        <option value={2}>2 Periods</option>
+                        <option value={3}>3 Periods</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">Minutes/Period</label>
+                      <select
+                        value={gameForm.periodMinutes}
+                        onChange={(e) => setGameForm({ ...gameForm, periodMinutes: parseInt(e.target.value) })}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      >
+                        <option value={5}>5 minutes</option>
+                        <option value={10}>10 minutes</option>
+                        <option value={15}>15 minutes</option>
+                        <option value={20}>20 minutes</option>
+                        <option value={25}>25 minutes</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="flex items-center">
+                      <input
+                        type="checkbox"
+                        checked={gameForm.hasOvertime}
+                        onChange={(e) => setGameForm({ ...gameForm, hasOvertime: e.target.checked })}
+                        className="w-5 h-5 text-blue-600 rounded focus:ring-2 focus:ring-blue-500 mr-2"
+                      />
+                      <span className="text-sm font-medium text-gray-700">Enable Overtime</span>
+                    </label>
+                  </div>
+
+                  <div className="flex space-x-3 pt-4 border-t">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCreateOpen(false);
+                        resetForm();
+                      }}
+                      className="flex-1 bg-gray-500 hover:bg-gray-600 text-white font-bold py-3 px-4 rounded-lg transition-colors"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg transition-colors"
+                    >
+                      Create Game
+                    </button>
+                  </div>
+                </form>
               </div>
-            </form>
+            )}
           </div>
         </div>
       )}
@@ -1419,47 +1508,6 @@ const Games: React.FC = () => {
         </div>
       )}
 
-      {/* Team Side Selection Modal */}
-      {isSideSelectionOpen && selectedGameForStart && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white p-8 rounded-lg w-96">
-            <h3 className="text-xl font-semibold mb-6 text-center">Team Side Selection</h3>
-            <p className="text-center mb-8 text-gray-600">
-              Which side does <strong>{getTeamName(selectedGameForStart.homeTeamId)}</strong> defend first?
-            </p>
-            
-            {/* Rink diagram with side buttons */}
-            <div className="flex space-x-4 mb-6">
-              <button
-                onClick={() => handleSideSelection('left')}
-                className="flex-1 bg-blue-500 hover:bg-blue-600 text-white font-bold py-8 px-4 rounded-lg flex flex-col items-center space-y-2 transition-colors"
-              >
-                <ArrowLeft className="w-8 h-8" />
-                <span className="text-lg">← LEFT</span>
-              </button>
-              <button
-                onClick={() => handleSideSelection('right')}
-                className="flex-1 bg-blue-500 hover:bg-blue-600 text-white font-bold py-8 px-4 rounded-lg flex flex-col items-center space-y-2 transition-colors"
-              >
-                <ArrowRight className="w-8 h-8" />
-                <span className="text-lg">RIGHT →</span>
-              </button>
-            </div>
-            
-            <div className="flex justify-center">
-              <button
-                onClick={() => {
-                  setIsSideSelectionOpen(false);
-                  setSelectedGameForStart(null);
-                }}
-                className="px-4 py-2 text-gray-600 hover:text-gray-800"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

@@ -51,13 +51,14 @@ const Teams: React.FC = () => {
   const handleCreateTeam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser) return;
-    
+
     const newTeam: Team = {
       id: crypto.randomUUID(),
       name: teamForm.name,
       shortName: teamForm.shortName,
       color: teamForm.color,
       players: [],
+      teamType: 'own', // Default to 'own' for teams created in Teams page
       userId: currentUser.uid
     };
 

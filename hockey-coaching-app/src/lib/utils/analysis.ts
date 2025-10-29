@@ -1,11 +1,13 @@
-import type { RinkZone, Shot, ShotWithGame, Game, ZoneStats, GameStats, AnalysisFilters, GoalAgainst } from '../../types';
+import type { RinkZone, Shot, ShotWithGame, Game, ZoneStats, GameStats, AnalysisFilters, GoalAgainst, Faceoff } from '../../types';
 import { dbHelpers } from '../../db';
-import { 
-  normalizeShotsArray, 
-  normalizeGoalAgainst, 
+import {
+  normalizeShotsArray,
+  normalizeShotsArrayForMultiGame,
+  normalizeGoalAgainst,
   getNormalizedRinkZone,
-  type NormalizedShotWithGame 
+  type NormalizedShotWithGame
 } from '../../utils/shotNormalization';
+import { normalizeFaceoffs, type NormalizedFaceoff } from '../../utils/faceoffTracking';
 
 // Define rink zones based on normalized coordinates (0-1)
 // Assumes attacking zone is on the right side (x > 0.5)
@@ -68,7 +70,8 @@ export const getShotColor = (result: Shot['result']): string => {
     goal: '#22c55e',     // green-500
     save: '#3b82f6',     // blue-500
     miss: '#6b7280',     // gray-500
-    blocked: '#f97316'   // orange-500
+    blocked: '#f97316',  // orange-500
+    rebound: '#06b6d4'   // cyan-500
   };
   return colors[result];
 };
@@ -86,10 +89,13 @@ export const calculateZoneStats = (shots: Shot[]): ZoneStats[] => {
     center_point: { zone: 'center_point', shots: 0, goals: 0, saves: 0, misses: 0, percentage: 0 }
   };
 
-  shots.forEach(shot => {
+  // Filter out shots excluded from stats for percentage calculations
+  const shotsForStats = shots.filter(shot => !shot.excludeFromStats);
+
+  shotsForStats.forEach(shot => {
     const zone = getRinkZone(shot.x, shot.y);
     zoneData[zone].shots++;
-    
+
     switch (shot.result) {
       case 'goal':
         zoneData[zone].goals++;
@@ -125,10 +131,13 @@ export const calculateNormalizedZoneStats = (normalizedShots: NormalizedShotWith
     center_point: { zone: 'center_point', shots: 0, goals: 0, saves: 0, misses: 0, percentage: 0 }
   };
 
-  normalizedShots.forEach(shot => {
+  // Filter out shots excluded from stats for percentage calculations
+  const shotsForStats = normalizedShots.filter(shot => !shot.excludeFromStats);
+
+  shotsForStats.forEach(shot => {
     const zone = getNormalizedRinkZone(shot.normalizedX, shot.normalizedY);
     zoneData[zone].shots++;
-    
+
     switch (shot.result) {
       case 'goal':
         zoneData[zone].goals++;
@@ -151,12 +160,16 @@ export const calculateNormalizedZoneStats = (normalizedShots: NormalizedShotWith
 };
 
 export const calculateGameStats = (shots: Shot[], games: Game[]): GameStats => {
-  const totalShots = shots.length;
-  const totalGoals = shots.filter(s => s.result === 'goal').length;
-  const totalSaves = shots.filter(s => s.result === 'save').length;
-  const totalMisses = shots.filter(s => s.result === 'miss').length;
-  const totalBlocked = shots.filter(s => s.result === 'blocked').length;
-  
+  // Filter out shots excluded from stats for percentage calculations
+  const shotsForStats = shots.filter(s => !s.excludeFromStats);
+
+  const totalShots = shotsForStats.length;
+  const totalGoals = shotsForStats.filter(s => s.result === 'goal').length;
+  const totalSaves = shotsForStats.filter(s => s.result === 'save').length;
+  const totalMisses = shotsForStats.filter(s => s.result === 'miss').length;
+  const totalBlocked = shotsForStats.filter(s => s.result === 'blocked').length;
+  const totalRebounds = shotsForStats.filter(s => s.result === 'rebound').length;
+
   const gamesCount = games.length || 1;
   const shotsPerGame = totalShots / gamesCount;
   const goalPercentage = totalShots > 0 ? (totalGoals / totalShots) * 100 : 0;
@@ -168,6 +181,7 @@ export const calculateGameStats = (shots: Shot[], games: Game[]): GameStats => {
     totalSaves,
     totalMisses,
     totalBlocked,
+    totalRebounds,
     shotsPerGame: Math.round(shotsPerGame * 10) / 10,
     goalPercentage: Math.round(goalPercentage * 10) / 10,
     savePercentage: Math.round(savePercentage * 10) / 10
@@ -222,6 +236,7 @@ export const getFilteredShots = async (filters: AnalysisFilters): Promise<ShotWi
       gameDate: game.date,
       homeTeamId: game.homeTeamId,
       awayTeamName: game.awayTeamName,
+      awayTeamId: game.awayTeamId ?? undefined,
       seasonId: game.seasonId
     }));
     shotsWithGameData.push(...shotsWithGame);
@@ -240,8 +255,14 @@ export const getFilteredNormalizedShots = async (filters: AnalysisFilters): Prom
       return []; // No data to normalize
     }
 
-    // Normalize shots using the normalization utility
-    return normalizeShotsArray(shots, games);
+    // Use multi-game normalization if analyzing multiple games or specific team
+    // Multi-game normalization ensures the analyzed team always attacks right across all games
+    if (games.length > 1 || filters.teamId) {
+      return normalizeShotsArrayForMultiGame(shots, games);
+    } else {
+      // Single game analysis - use standard normalization
+      return normalizeShotsArray(shots, games);
+    }
   } catch (error) {
     console.error('Error loading normalized shots:', error);
     return [];
@@ -272,6 +293,34 @@ export const getFilteredGoalsAgainst = async (filters: AnalysisFilters) => {
     return goalsAgainst.map(goal => normalizeGoalAgainst(goal, games.find(g => g.id === goal.gameId)!));
   } catch (error) {
     console.error('Error loading goals against:', error);
+    return [];
+  }
+};
+
+// Get faceoffs with normalization
+export const getFilteredFaceoffs = async (filters: AnalysisFilters): Promise<NormalizedFaceoff[]> => {
+  try {
+    const games = await getFilteredGames(filters);
+    const faceoffs: Faceoff[] = [];
+
+    if (games.length === 0) {
+      return []; // No games to analyze
+    }
+
+    for (const game of games) {
+      try {
+        const gameFaceoffs = await dbHelpers.getFaceoffsByGame(game.id);
+        faceoffs.push(...gameFaceoffs);
+      } catch (error) {
+        console.error(`Error loading faceoffs for game ${game.id}:`, error);
+        // Continue with other games
+      }
+    }
+
+    // Normalize faceoffs
+    return normalizeFaceoffs(faceoffs);
+  } catch (error) {
+    console.error('Error loading faceoffs:', error);
     return [];
   }
 };

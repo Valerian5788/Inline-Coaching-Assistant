@@ -35,7 +35,6 @@ const DrillDesignerKonva: React.FC = () => {
   const [drillCategory, setDrillCategory] = useState<DrillCategory>('Shooting');
   const [drillTags, setDrillTags] = useState<string[]>([]);
   const [drillDuration, setDrillDuration] = useState<number | null>(null);
-  const [customTag, setCustomTag] = useState('');
 
   // UI state
   const [isLoading, setIsLoading] = useState(false);
@@ -276,13 +275,6 @@ const DrillDesignerKonva: React.FC = () => {
       setSaveStatus('error');
     } finally {
       setIsLoading(false);
-    }
-  };
-
-  const addCustomTag = () => {
-    if (customTag.trim() && !drillTags.includes(customTag.trim())) {
-      setDrillTags([...drillTags, customTag.trim()]);
-      setCustomTag('');
     }
   };
 

@@ -34,26 +34,80 @@ export const getTeamSideForPeriod = (game: Game, period: number): 'left' | 'righ
 /**
  * Normalizes shots to always show team "Always Attacking Right"
  * For periods when defending LEFT: Keep shots as-is
- * For periods when defending RIGHT: Mirror BOTH x AND y coordinates
+ * For periods when defending RIGHT: Mirror BOTH x AND y coordinates (180° rotation)
+ *
+ * SIMPLE RULE: All shots (ours AND opponent) follow the same normalization logic
+ * based on which side the HOME/tracked team defends in that period.
  */
 export function normalizeShot<T extends Shot>(shot: T, game: Game): T & { normalizedX: number; normalizedY: number } {
   const teamSide = getTeamSideForPeriod(game, shot.period);
-  
+  let normalizedX: number;
+  let normalizedY: number;
+
   if (teamSide === 'left') {
-    // Defending left, attacking right - coordinates are correct
-    return {
-      ...shot,
-      normalizedX: shot.x,
-      normalizedY: shot.y
-    };
+    // Defending LEFT, attacking RIGHT - coordinates are already correct
+    normalizedX = shot.x;
+    normalizedY = shot.y;
   } else {
-    // Defending right, attacking left - rotate 180 degrees
-    return {
-      ...shot,
-      normalizedX: 1 - shot.x,  // Mirror X
-      normalizedY: 1 - shot.y   // Mirror Y (CRITICAL!)
-    };
+    // Defending RIGHT, attacking LEFT - rotate 180° to show attacking right
+    normalizedX = 1 - shot.x;
+    normalizedY = 1 - shot.y;
   }
+
+  return {
+    ...shot,
+    normalizedX,
+    normalizedY
+  };
+}
+
+/**
+ * Normalizes shots for MULTI-GAME analysis where the analyzed team may be HOME or AWAY
+ * Uses shootingTeamSide field to determine normalization (more reliable than game context)
+ *
+ * For multi-game analysis of a specific team across games where they're sometimes home, sometimes away
+ */
+export function normalizeMultiGameShot<T extends Shot>(
+  shot: T,
+  game: Game
+): T & { normalizedX: number; normalizedY: number } {
+  let shootingTeamSide: 'left' | 'right';
+
+  // Priority 1: Use shootingTeamSide if available (most reliable)
+  if (shot.shootingTeamSide) {
+    shootingTeamSide = shot.shootingTeamSide;
+  } else {
+    // Priority 2: Calculate from shootingTeamId and game context (fallback for old data)
+    const homeTeamSide = getTeamSideForPeriod(game, shot.period);
+    const shotByHomeTeam = (shot.shootingTeamId === game.homeTeamId);
+
+    if (shotByHomeTeam) {
+      shootingTeamSide = homeTeamSide === 'left' ? 'left' : 'right';
+    } else {
+      // Shot by away team or opponent (null) - opposite of home team
+      shootingTeamSide = homeTeamSide === 'left' ? 'right' : 'left';
+    }
+  }
+
+  // Normalize based on shooting team's defending side
+  let normalizedX: number;
+  let normalizedY: number;
+
+  if (shootingTeamSide === 'left') {
+    // Shooting team defends LEFT, attacks RIGHT - coordinates are correct
+    normalizedX = shot.x;
+    normalizedY = shot.y;
+  } else {
+    // Shooting team defends RIGHT, attacks LEFT - rotate 180° to show attacking right
+    normalizedX = 1 - shot.x;
+    normalizedY = 1 - shot.y;
+  }
+
+  return {
+    ...shot,
+    normalizedX,
+    normalizedY
+  };
 }
 
 /**
@@ -152,12 +206,12 @@ export const getNormalizedRinkZone = (normalizedX: number, normalizedY: number):
 };
 
 /**
- * Normalize an array of shots with enhanced data
+ * Normalize an array of shots with enhanced data (single-game analysis)
  */
 export const normalizeShotsArray = <T extends Shot>(shots: T[], games: Game[]): Array<T & { normalizedX: number; normalizedY: number; dangerLevel: 'high' | 'medium' | 'low' }> => {
   // Create a game lookup map for performance
   const gameMap = new Map(games.map(game => [game.id, game]));
-  
+
   return shots.map(shot => {
     const game = gameMap.get(shot.gameId);
     if (!game) {
@@ -169,10 +223,42 @@ export const normalizeShotsArray = <T extends Shot>(shots: T[], games: Game[]): 
         dangerLevel: getShotDangerLevel(shot.x, shot.y) as 'high' | 'medium' | 'low'
       };
     }
-    
+
     const normalized = normalizeShot(shot, game);
     const dangerLevel = getShotDangerLevel(normalized.normalizedX, normalized.normalizedY);
-    
+
+    return {
+      ...normalized,
+      dangerLevel
+    };
+  });
+};
+
+/**
+ * Normalize an array of shots for multi-game analysis (team can be home or away)
+ */
+export const normalizeShotsArrayForMultiGame = <T extends Shot>(
+  shots: T[],
+  games: Game[]
+): Array<T & { normalizedX: number; normalizedY: number; dangerLevel: 'high' | 'medium' | 'low' }> => {
+  // Create a game lookup map for performance
+  const gameMap = new Map(games.map(game => [game.id, game]));
+
+  return shots.map(shot => {
+    const game = gameMap.get(shot.gameId);
+    if (!game) {
+      // Fallback if game not found
+      return {
+        ...shot,
+        normalizedX: shot.x,
+        normalizedY: shot.y,
+        dangerLevel: getShotDangerLevel(shot.x, shot.y) as 'high' | 'medium' | 'low'
+      };
+    }
+
+    const normalized = normalizeMultiGameShot(shot, game);
+    const dangerLevel = getShotDangerLevel(normalized.normalizedX, normalized.normalizedY);
+
     return {
       ...normalized,
       dangerLevel

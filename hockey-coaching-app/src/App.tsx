@@ -6,16 +6,31 @@ import Games from './pages/Games';
 import LiveTracking from './pages/LiveTracking';
 import Seasons from './pages/Seasons';
 import DataAnalysis from './pages/DataAnalysis';
-import Training from './pages/Training';
-import DrillDesigner from './pages/Training/DrillDesigner';
-import DrillDesignerKonva from './pages/Training/DrillDesignerKonva';
-import PracticePlanner from './pages/Training/PracticePlanner';
+// Training features - hidden for MVP, uncomment to re-enable
+// import Training from './pages/Training';
+// import DrillDesigner from './pages/Training/DrillDesigner';
+// import DrillDesignerKonva from './pages/Training/DrillDesignerKonva';
+// import PracticePlanner from './pages/Training/PracticePlanner';
 import ShotTracking from './pages/LiveTracking/ShotTracking';
-import DrawPlay from './pages/LiveTracking/DrawPlay';
+import GameAnalysisShotTracking from './pages/LiveTracking/GameAnalysisShotTracking';
+// import DrawPlay from './pages/LiveTracking/DrawPlay'; // Tactical drawings hidden for MVP
 import QuickStats from './pages/LiveTracking/QuickStats';
 import { ToastProvider } from './contexts/ToastContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { Login } from './components/Login';
+import { useGameStore } from './stores/gameStore';
+
+// Smart router component for shot tracking
+const ShotTrackingRouter = () => {
+  const { currentGame } = useGameStore();
+
+  // Route based on analysis mode
+  if (currentGame?.analysisMode === 'game_analysis') {
+    return <GameAnalysisShotTracking />;
+  }
+
+  return <ShotTracking />;
+};
 
 const AuthenticatedApp = () => {
   return (
@@ -28,20 +43,23 @@ const AuthenticatedApp = () => {
         <Route path="/live" element={<Layout><LiveTracking /></Layout>} />
         <Route path="/seasons" element={<Layout><Seasons /></Layout>} />
         <Route path="/analysis" element={<Layout><DataAnalysis /></Layout>} />
-        <Route path="/training" element={<Layout><Training /></Layout>} />
-        
+
+        {/* Training features - hidden for MVP, set ENABLE_TRAINING to true in featureFlags.ts to re-enable */}
+        {/* <Route path="/training" element={<Layout><Training /></Layout>} /> */}
+
         {/* Live tracking subpages */}
-        <Route path="/live/tracking" element={<ShotTracking />} />
-        <Route path="/live/draw" element={<DrawPlay />} />
+        <Route path="/live/tracking" element={<ShotTrackingRouter />} />
+        {/* Tactical drawings hidden for MVP - set ENABLE_TACTICAL_DRAWINGS to true in featureFlags.ts to re-enable */}
+        {/* <Route path="/live/draw" element={<DrawPlay />} /> */}
         <Route path="/live/stats" element={<QuickStats />} />
-        
-        {/* Training subpages */}
-        <Route path="/training/drill-designer" element={<DrillDesigner />} />
-        <Route path="/training/drill-designer/:id" element={<DrillDesigner />} />
-        <Route path="/training/drill-designer-konva" element={<DrillDesignerKonva />} />
-        <Route path="/training/drill-designer-konva/:id" element={<DrillDesignerKonva />} />
-        <Route path="/training/practice-planner" element={<PracticePlanner />} />
-        <Route path="/training/practice-planner/:id" element={<PracticePlanner />} />
+
+        {/* Training subpages - hidden for MVP, uncomment to re-enable */}
+        {/* <Route path="/training/drill-designer" element={<DrillDesigner />} /> */}
+        {/* <Route path="/training/drill-designer/:id" element={<DrillDesigner />} /> */}
+        {/* <Route path="/training/drill-designer-konva" element={<DrillDesignerKonva />} /> */}
+        {/* <Route path="/training/drill-designer-konva/:id" element={<DrillDesignerKonva />} /> */}
+        {/* <Route path="/training/practice-planner" element={<PracticePlanner />} /> */}
+        {/* <Route path="/training/practice-planner/:id" element={<PracticePlanner />} /> */}
       </Routes>
     </Router>
   );

@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Calendar, Users, Trophy, Check, X, ChevronDown, ChevronUp } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 import type { Game, GameSelectionPreset, ComparisonMode } from '../../types';
 
 interface GameSelectorProps {
@@ -9,11 +9,6 @@ interface GameSelectorProps {
   comparisonMode: ComparisonMode;
   onComparisonModeChange: (mode: ComparisonMode) => void;
   maxSelections?: number;
-}
-
-interface GameWithStats extends Game {
-  shotCount?: number;
-  goalCount?: number;
 }
 
 const GameSelector: React.FC<GameSelectorProps> = ({
@@ -83,7 +78,7 @@ const GameSelector: React.FC<GameSelectorProps> = ({
 
     if (searchTerm) {
       filtered = games.filter(game =>
-        game.awayTeamName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        game.awayTeamName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
         new Date(game.date).toLocaleDateString().includes(searchTerm)
       );
     }

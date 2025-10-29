@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useGameStore } from '../stores/gameStore';
 import { dbHelpers } from '../db';
+import { FEATURE_FLAGS } from '../config/featureFlags';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -74,7 +75,8 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
     { path: '/seasons', icon: Trophy, label: 'Seasons' },
     { path: '/games', icon: Calendar, label: 'Games' },
     { path: '/live', icon: Play, label: 'Live Tracking' },
-    { path: '/training', icon: Target, label: 'Training' }
+    // Training features hidden for MVP - can be re-enabled in featureFlags.ts
+    ...(FEATURE_FLAGS.ENABLE_TRAINING ? [{ path: '/training', icon: Target, label: 'Training' }] : [])
   ];
 
   const navItems = hasShots

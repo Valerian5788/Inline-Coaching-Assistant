@@ -1,17 +1,15 @@
 import React from 'react';
-import { Target, TrendingUp, TrendingDown, Minus, Home, Plane } from 'lucide-react';
+import { Target, TrendingUp, TrendingDown, Minus } from 'lucide-react';
 import type { ShotResult, AnalysisFilters } from '../../types';
 
 interface AdvancedFiltersProps {
   filters: AnalysisFilters;
   onFiltersChange: (filters: AnalysisFilters) => void;
-  gameCount: number;
 }
 
 const AdvancedFilters: React.FC<AdvancedFiltersProps> = ({
   filters,
-  onFiltersChange,
-  gameCount
+  onFiltersChange
 }) => {
   const selectedShotResults = filters.shotResults || [];
   const scoreSituation = filters.scoreSituation || 'all';

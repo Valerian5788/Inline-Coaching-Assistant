@@ -1,13 +1,11 @@
 import React, { useState, useMemo } from 'react';
 import {
   TrendingUp,
-  TrendingDown,
   Target,
   Zap,
   AlertCircle,
   Trophy,
   Activity,
-  Clock,
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
