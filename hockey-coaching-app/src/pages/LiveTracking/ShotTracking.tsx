@@ -276,7 +276,7 @@ const ShotTracking: React.FC = () => {
         }
         break;
     }
-  }, [showShotPopup, showGoalAgainstPopup, convertToNormalizedCoords, pauseTracking, currentGame, getTrackingMode]);
+  }, [showShotPopup, showGoalAgainstPopup, showGoalReasonPopup, convertToNormalizedCoords, pauseTracking, currentGame, getTrackingMode]);
 
   const handleShotResult = async (result: ShotResult, isOpponentShot: boolean = false) => {
     if (!currentGame) return;
@@ -343,6 +343,7 @@ const ShotTracking: React.FC = () => {
     }
 
     setShowShotPopup(false);
+    setIsDoubleTap(false); // Reset double tap state
   };
 
   const handleGoalReasonSelect = async (goalReason: string) => {
@@ -411,6 +412,7 @@ const ShotTracking: React.FC = () => {
 
     setShowGoalReasonPopup(false);
     setPendingShotData(null);
+    setIsDoubleTap(false); // Reset double tap state
   };
 
   const handleGoalAgainst = async (reason: string) => {
@@ -441,6 +443,7 @@ const ShotTracking: React.FC = () => {
     setShowGoalAgainstPopup(false);
     setShowGoalReasonPopup(false);
     setPendingShotData(null);
+    setIsDoubleTap(false); // Reset double tap state
     if (tapTimeoutRef.current) {
       clearTimeout(tapTimeoutRef.current);
       tapTimeoutRef.current = null;

@@ -293,7 +293,7 @@ const GameAnalysisShotTracking: React.FC = () => {
         setShowShotPopup(true);
       }
     }
-  }, [showShotPopup, showGoalAgainstPopup, convertToNormalizedCoords, pauseTracking, currentGame, getTrackingMode]);
+  }, [showShotPopup, showGoalAgainstPopup, showGoalReasonPopup, convertToNormalizedCoords, pauseTracking, currentGame, getTrackingMode]);
 
   const handleShotResult = async (result: ShotResult) => {
     if (!currentGame) return;
@@ -339,6 +339,7 @@ const GameAnalysisShotTracking: React.FC = () => {
     }
 
     setShowShotPopup(false);
+    setIsAwayTeamShot(false); // Reset away team shot state
   };
 
   const handleGoalReasonSelect = async (goalReason: string) => {
@@ -386,6 +387,7 @@ const GameAnalysisShotTracking: React.FC = () => {
 
     setShowGoalReasonPopup(false);
     setPendingShotData(null);
+    setIsAwayTeamShot(false); // Reset away team shot state
   };
 
   const handleGoalAgainst = async (reason: string) => {
@@ -424,6 +426,7 @@ const GameAnalysisShotTracking: React.FC = () => {
     setShowGoalAgainstPopup(false);
     setShowGoalReasonPopup(false);
     setPendingShotData(null);
+    setIsAwayTeamShot(false); // Reset away team shot state
   };
 
   // Faceoff tracking handlers
