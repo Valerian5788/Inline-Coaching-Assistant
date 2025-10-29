@@ -987,7 +987,14 @@ export const useGameStore = create<GameStore>()(
         isPaused: state.isPaused,
         startTime: state.startTime,
         gameTime: state.gameTime,
-        periodStartTime: state.periodStartTime
+        periodStartTime: state.periodStartTime,
+        shots: state.shots,
+        faceoffs: state.faceoffs,
+        events: state.events,
+        goalsAgainst: state.goalsAgainst,
+        activePenalties: state.activePenalties,
+        pendingChanges: state.pendingChanges,
+        lastSyncTime: state.lastSyncTime
       })
     }
   )
