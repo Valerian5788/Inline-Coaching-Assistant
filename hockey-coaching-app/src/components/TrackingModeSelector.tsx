@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { Shield, Target, Users, Info, CheckCircle } from 'lucide-react';
-import type { TrackingMode } from '../types';
+import type { TrackingScope } from '../types';
 
 interface TrackingModeSelectorProps {
-  currentMode?: TrackingMode;
-  onModeSelect: (mode: TrackingMode) => void;
+  currentMode?: TrackingScope;
+  onModeSelect: (mode: TrackingScope) => void;
   onCancel?: () => void;
   showCancel?: boolean;
 }
@@ -15,12 +15,12 @@ const TrackingModeSelector: React.FC<TrackingModeSelectorProps> = ({
   onCancel,
   showCancel = false
 }) => {
-  const [selectedMode, setSelectedMode] = useState<TrackingMode>(currentMode);
+  const [selectedMode, setSelectedMode] = useState<TrackingScope>(currentMode);
   const [showConfirmation, setShowConfirmation] = useState(false);
 
   const modes = [
     {
-      id: 'attack' as TrackingMode,
+      id: 'attack' as TrackingScope,
       name: 'Attack Tracking',
       description: 'Track our shots and opponent goals against us',
       icon: Target,
@@ -33,7 +33,7 @@ const TrackingModeSelector: React.FC<TrackingModeSelectorProps> = ({
       ]
     },
     {
-      id: 'defense' as TrackingMode,
+      id: 'defense' as TrackingScope,
       name: 'Defense Tracking',
       description: 'Track opponent shots and our goals',
       icon: Shield,
@@ -46,7 +46,7 @@ const TrackingModeSelector: React.FC<TrackingModeSelectorProps> = ({
       ]
     },
     {
-      id: 'both' as TrackingMode,
+      id: 'both' as TrackingScope,
       name: 'Complete Tracking',
       description: 'Track everything - both offense and defense',
       icon: Users,

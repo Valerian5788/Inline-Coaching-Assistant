@@ -102,7 +102,7 @@ const Home: React.FC = () => {
           const gameDate = new Date(nextGame.date);
           setUpcomingGame({
             id: nextGame.id,
-            opponent: nextGame.awayTeamName,
+            opponent: nextGame.awayTeamName || 'TBD',
             date: gameDate,
             time: gameDate.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }),
             location: 'Home Arena' // Could be enhanced with location field
@@ -220,6 +220,7 @@ const Home: React.FC = () => {
     navigate('/games');
   };
 
+  /* Quick Practice feature hidden for MVP focus
   const startQuickPractice = async () => {
     if (!currentSeason || teams.length === 0 || !currentUser) {
       alert('Please create a team and season first');
@@ -247,6 +248,7 @@ const Home: React.FC = () => {
     await dbHelpers.createGame(practiceGame);
     navigate('/games');
   };
+  */
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString('en-US', {

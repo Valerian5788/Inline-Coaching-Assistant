@@ -332,7 +332,7 @@ export function prepareGameReportData(
     team,
     season,
     shots,
-    opponent: game.awayTeamName,
+    opponent: game.awayTeamName || 'Unknown',
     finalScore: {
       home: game.homeScore || 0,
       away: game.awayScore || 0

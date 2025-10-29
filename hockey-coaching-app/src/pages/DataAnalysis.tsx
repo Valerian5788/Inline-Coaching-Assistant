@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import type { Team, Season, Game, AnalysisFilters, ShotWithGame, AnalysisState } from '../types';
 import { dbHelpers } from '../db';
+import { useAuth } from '../contexts/AuthContext';
 import {
   getFilteredShots,
   getFilteredGames,
   getFilteredNormalizedShots,
   getFilteredGoalsAgainst,
+  getFilteredFaceoffs,
   calculateGameStats,
   getZoneDisplayName
 } from '../lib/utils/analysis';
@@ -14,6 +16,12 @@ import {
   type NormalizedShotWithGame,
   type NormalizedGoalAgainst
 } from '../utils/shotNormalization';
+import {
+  calculateNormalizedFaceoffStats,
+  getBestWorstZones,
+  getFaceoffZoneShortName,
+  type NormalizedFaceoff
+} from '../utils/faceoffTracking';
 import {
   applyEnhancedFilters,
   prepareMultiGameComparison,
@@ -33,15 +41,18 @@ import MultiRinkVisualization from '../components/analysis/MultiRinkVisualizatio
 import InteractiveZoneAnalytics from '../components/analysis/InteractiveZoneAnalytics';
 import EnhancedInsightsPanel from '../components/analysis/EnhancedInsightsPanel';
 
-import { Filter, Target, TrendingUp, Calendar, Users, Download, BarChart3, ChevronDown, ChevronUp } from 'lucide-react';
+import { Filter, Target, TrendingUp, Calendar, Users, Download, BarChart3, ChevronDown, ChevronUp, UserCircle, Shield } from 'lucide-react';
 
 const DataAnalysis: React.FC = () => {
+  const { currentUser, userRole } = useAuth();
+  const [analysisMode, setAnalysisMode] = useState<'coach' | 'analyst'>('coach');
   const [teams, setTeams] = useState<Team[]>([]);
   const [seasons, setSeasons] = useState<Season[]>([]);
   const [filteredShots, setFilteredShots] = useState<ShotWithGame[]>([]);
   const [normalizedShots, setNormalizedShots] = useState<NormalizedShotWithGame[]>([]);
   const [enhancedFilteredShots, setEnhancedFilteredShots] = useState<NormalizedShotWithGame[]>([]);
   const [_normalizedGoalsAgainst, setNormalizedGoalsAgainst] = useState<NormalizedGoalAgainst[]>([]);
+  const [normalizedFaceoffs, setNormalizedFaceoffs] = useState<NormalizedFaceoff[]>([]);
   const [filteredGames, setFilteredGames] = useState<Game[]>([]);
   const [loading, setLoading] = useState(true);
   const [isFiltersExpanded, setIsFiltersExpanded] = useState(false);
@@ -94,6 +105,24 @@ const DataAnalysis: React.FC = () => {
   const memoizedGameStats = useMemo(() => {
     return calculateGameStats(filteredShots, filteredGames);
   }, [filteredShots, filteredGames]);
+
+  // Calculate faceoff stats
+  const memoizedFaceoffStats = useMemo(() => {
+    if (normalizedFaceoffs.length === 0 || !filters.teamId) return null;
+
+    // Convert normalized faceoffs back to regular faceoffs for stats calculation
+    const faceoffsForStats = normalizedFaceoffs.map(nf => ({
+      ...nf,
+      zone: nf.normalizedZone
+    }));
+
+    return calculateNormalizedFaceoffStats(faceoffsForStats, filters.teamId);
+  }, [normalizedFaceoffs, filters.teamId]);
+
+  const memoizedBestWorstZones = useMemo(() => {
+    if (!memoizedFaceoffStats) return { best: null, worst: null };
+    return getBestWorstZones(memoizedFaceoffStats);
+  }, [memoizedFaceoffStats]);
 
   const memoizedSmartInsights = useMemo(() => {
     return generateSmartInsights(enhancedFilteredShots);
@@ -291,6 +320,24 @@ const DataAnalysis: React.FC = () => {
     loadInitialData();
   }, []);
 
+  // Filter teams based on mode
+  useEffect(() => {
+    if (!currentUser || teams.length === 0) return;
+
+    // In coach mode, automatically filter to user's teams only
+    if (analysisMode === 'coach') {
+      const userTeams = teams.filter(team => team.userId === currentUser.uid);
+
+      // If user has teams and no team is selected, auto-select the first one
+      if (userTeams.length > 0 && !filters.teamId) {
+        setFilters(prev => ({
+          ...prev,
+          teamId: userTeams[0].id
+        }));
+      }
+    }
+  }, [analysisMode, currentUser, teams]);
+
   // Initial data fetch after component loads
   useEffect(() => {
     if (!loading) {
@@ -377,17 +424,19 @@ const DataAnalysis: React.FC = () => {
   const applyFilters = async () => {
     setLoading(true);
     try {
-      const [shots, games, normalizedShotsData, goalsAgainstData] = await Promise.all([
+      const [shots, games, normalizedShotsData, goalsAgainstData, faceoffsData] = await Promise.all([
         getFilteredShots(filters),
         getFilteredGames(filters),
         getFilteredNormalizedShots(filters),
-        getFilteredGoalsAgainst(filters)
+        getFilteredGoalsAgainst(filters),
+        getFilteredFaceoffs(filters)
       ]);
 
       setFilteredShots(shots);
       setFilteredGames(games);
       setNormalizedShots(normalizedShotsData);
       setNormalizedGoalsAgainst(goalsAgainstData);
+      setNormalizedFaceoffs(faceoffsData);
       // Note: zoneStats, gameStats, and smartInsights are now computed via useMemo
     } catch (error) {
       console.error('Failed to apply filters:', error);
@@ -398,6 +447,19 @@ const DataAnalysis: React.FC = () => {
   const toggleFilters = () => {
     setIsFiltersExpanded(!isFiltersExpanded);
   };
+
+  // Filter available teams based on mode
+  const availableTeams = useMemo(() => {
+    if (!currentUser) return teams;
+
+    // In coach mode, only show user's teams
+    if (analysisMode === 'coach') {
+      return teams.filter(team => team.userId === currentUser.uid);
+    }
+
+    // In analyst mode, show all teams
+    return teams;
+  }, [teams, analysisMode, currentUser]);
 
   // Calculate active filter count
   const activeFilterCount = useMemo(() => {
@@ -494,14 +556,60 @@ const DataAnalysis: React.FC = () => {
               <h1 className="text-3xl font-bold text-gray-900 mb-2">Data Analysis</h1>
               <p className="text-lg text-gray-600">Advanced multi-game analytics and insights</p>
             </div>
-            <button
-              onClick={handleExportPDF}
-              className="flex items-center space-x-2 bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-lg transition-colors shadow-sm"
-            >
-              <Download className="w-5 h-5" />
-              <span className="font-medium">Export Report</span>
-            </button>
+            <div className="flex items-center space-x-4">
+              {/* Mode Toggle - Only show if user is analyst */}
+              {userRole.isAnalyst && (
+                <div className="flex bg-gray-100 rounded-lg p-1">
+                  <button
+                    onClick={() => setAnalysisMode('coach')}
+                    className={`px-4 py-2 rounded-md transition-colors flex items-center space-x-2 ${
+                      analysisMode === 'coach'
+                        ? 'bg-white shadow-sm text-blue-600 font-medium'
+                        : 'text-gray-600 hover:text-gray-800'
+                    }`}
+                  >
+                    <UserCircle className="w-4 h-4" />
+                    <span>Coach Mode</span>
+                  </button>
+                  <button
+                    onClick={() => setAnalysisMode('analyst')}
+                    className={`px-4 py-2 rounded-md transition-colors flex items-center space-x-2 ${
+                      analysisMode === 'analyst'
+                        ? 'bg-white shadow-sm text-purple-600 font-medium'
+                        : 'text-gray-600 hover:text-gray-800'
+                    }`}
+                  >
+                    <Shield className="w-4 h-4" />
+                    <span>Analyst Mode</span>
+                  </button>
+                </div>
+              )}
+              <button
+                onClick={handleExportPDF}
+                className="flex items-center space-x-2 bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-lg transition-colors shadow-sm"
+              >
+                <Download className="w-5 h-5" />
+                <span className="font-medium">Export Report</span>
+              </button>
+            </div>
           </div>
+
+          {/* Mode description */}
+          {userRole.isAnalyst && (
+            <div className="mt-4 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+              <p className="text-sm text-blue-800">
+                {analysisMode === 'coach' ? (
+                  <>
+                    <strong>Coach Mode:</strong> Viewing your team's data only. Perfect for focused analysis.
+                  </>
+                ) : (
+                  <>
+                    <strong>Analyst Mode:</strong> Access all teams and advanced filters. Compare across leagues and tags.
+                  </>
+                )}
+              </p>
+            </div>
+          )}
         </div>
       </div>
 
@@ -555,6 +663,31 @@ const DataAnalysis: React.FC = () => {
             }`}
           >
             <div className="px-6 pb-6">
+              {/* Mode info banner */}
+              {!userRole.isAnalyst && (
+                <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                  <p className="text-sm text-blue-800">
+                    <strong>Coach View:</strong> Showing data from your teams only ({availableTeams.length} team{availableTeams.length !== 1 ? 's' : ''})
+                  </p>
+                </div>
+              )}
+
+              {analysisMode === 'coach' && userRole.isAnalyst && (
+                <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                  <p className="text-sm text-blue-800">
+                    <strong>Coach Mode Active:</strong> Filtered to show only your teams ({availableTeams.length} team{availableTeams.length !== 1 ? 's' : ''})
+                  </p>
+                </div>
+              )}
+
+              {analysisMode === 'analyst' && userRole.isAnalyst && (
+                <div className="mb-4 p-3 bg-purple-50 border border-purple-200 rounded-lg">
+                  <p className="text-sm text-purple-800">
+                    <strong>Analyst Mode Active:</strong> Access to all teams and advanced filters ({teams.length} total teams)
+                  </p>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* Game Selector */}
                 <div>
@@ -649,6 +782,82 @@ const DataAnalysis: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Faceoff Zone Analytics */}
+        {memoizedFaceoffStats && normalizedFaceoffs.length >= 3 && (
+          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-8">
+            <h2 className="text-xl font-semibold text-gray-900 mb-4">Faceoff Zone Performance</h2>
+
+            {/* Overall Faceoff Stats */}
+            <div className="flex items-center justify-between mb-6 pb-4 border-b border-gray-200">
+              <div>
+                <p className="text-sm text-gray-600">Overall Faceoff Win %</p>
+                <p className="text-3xl font-bold text-gray-900">
+                  {memoizedFaceoffStats.winPercentage.toFixed(1)}%
+                </p>
+                <p className="text-sm text-gray-500 mt-1">
+                  {memoizedFaceoffStats.won}-{memoizedFaceoffStats.lost} Record
+                </p>
+              </div>
+
+              {memoizedBestWorstZones.best && memoizedBestWorstZones.worst && (
+                <div className="flex gap-4">
+                  <div className="text-right">
+                    <p className="text-xs text-gray-600 mb-1">Best Zone</p>
+                    <div className="bg-green-50 border border-green-200 rounded-lg px-3 py-2">
+                      <p className="text-sm font-semibold text-green-900">
+                        {getFaceoffZoneShortName(memoizedBestWorstZones.best.zone)}
+                      </p>
+                      <p className="text-lg font-bold text-green-700">
+                        {memoizedBestWorstZones.best.winPercentage.toFixed(0)}%
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-xs text-gray-600 mb-1">Needs Work</p>
+                    <div className="bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                      <p className="text-sm font-semibold text-red-900">
+                        {getFaceoffZoneShortName(memoizedBestWorstZones.worst.zone)}
+                      </p>
+                      <p className="text-lg font-bold text-red-700">
+                        {memoizedBestWorstZones.worst.winPercentage.toFixed(0)}%
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Zone Breakdown */}
+            <div className="grid grid-cols-5 gap-3">
+              {Object.entries(memoizedFaceoffStats.byZone).map(([zone, zoneStats]) => {
+                if (zoneStats.total === 0) return null;
+                const winPct = zoneStats.winPercentage;
+                const colorClass =
+                  winPct >= 60 ? 'bg-green-50 border-green-300 text-green-900' :
+                  winPct >= 40 ? 'bg-yellow-50 border-yellow-300 text-yellow-900' :
+                  'bg-red-50 border-red-300 text-red-900';
+
+                return (
+                  <div key={zone} className={`border-2 rounded-lg p-3 text-center ${colorClass}`}>
+                    <div className="text-xs font-semibold mb-2">
+                      {getFaceoffZoneShortName(zone as any)}
+                    </div>
+                    <div className="text-2xl font-bold">
+                      {winPct.toFixed(0)}%
+                    </div>
+                    <div className="text-xs opacity-75 mt-1">
+                      {zoneStats.won}-{zoneStats.lost}
+                    </div>
+                    <div className="text-xs opacity-60 mt-0.5">
+                      ({zoneStats.total} total)
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Main Analytics Section - Better Use of Space */}
         <div className="grid grid-cols-1 xl:grid-cols-4 gap-8">

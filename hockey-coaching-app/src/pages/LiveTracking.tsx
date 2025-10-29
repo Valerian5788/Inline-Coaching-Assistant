@@ -21,7 +21,7 @@ import {
   Settings
 } from 'lucide-react';
 import { dbHelpers } from '../db';
-import type { TrackingMode } from '../types';
+import type { TrackingScope } from '../types';
 
 const LiveTracking: React.FC = () => {
   const navigate = useNavigate();
@@ -56,7 +56,7 @@ const LiveTracking: React.FC = () => {
     }
   }, [currentGame, navigate]);
 
-  const handleModeSelect = async (mode: TrackingMode) => {
+  const handleModeSelect = async (mode: TrackingScope) => {
     // Prevent changing mode if game is live
     if (currentGame?.status === 'live') {
       alert('Tracking mode cannot be changed after game start');
@@ -150,12 +150,21 @@ const LiveTracking: React.FC = () => {
   };
 
   const [homeTeamName, setHomeTeamName] = useState('Home Team');
+  const [awayTeamName, setAwayTeamName] = useState('Away Team');
 
   useEffect(() => {
     if (currentGame.homeTeamId) {
       getTeamName(currentGame.homeTeamId).then(setHomeTeamName);
     }
-  }, [currentGame.homeTeamId]);
+
+    // For game analysis mode, fetch away team name from awayTeamId
+    if (currentGame.analysisMode === 'game_analysis' && currentGame.awayTeamId) {
+      getTeamName(currentGame.awayTeamId).then(setAwayTeamName);
+    } else if (currentGame.awayTeamName) {
+      // For own team mode, use the string name
+      setAwayTeamName(currentGame.awayTeamName);
+    }
+  }, [currentGame.homeTeamId, currentGame.awayTeamId, currentGame.awayTeamName, currentGame.analysisMode]);
 
 
   const handleTimeout = async () => {
@@ -184,7 +193,7 @@ const LiveTracking: React.FC = () => {
         {/* Team Names */}
         <div className="text-center">
           <h1 className="text-2xl font-bold text-gray-900">
-            {homeTeamName} vs {currentGame.awayTeamName}
+            {homeTeamName} vs {awayTeamName}
           </h1>
         </div>
       </div>
@@ -225,7 +234,7 @@ const LiveTracking: React.FC = () => {
 
           {/* Away Team Score */}
           <div className="text-center">
-            <div className="text-lg font-medium text-gray-600 mb-2">{currentGame.awayTeamName}</div>
+            <div className="text-lg font-medium text-gray-600 mb-2">{awayTeamName}</div>
             <div className="text-6xl font-bold text-red-600 mb-2">
               {currentGame.awayScore || 0}
             </div>

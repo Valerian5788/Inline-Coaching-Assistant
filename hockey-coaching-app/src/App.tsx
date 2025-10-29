@@ -12,12 +12,25 @@ import DataAnalysis from './pages/DataAnalysis';
 // import DrillDesignerKonva from './pages/Training/DrillDesignerKonva';
 // import PracticePlanner from './pages/Training/PracticePlanner';
 import ShotTracking from './pages/LiveTracking/ShotTracking';
+import GameAnalysisShotTracking from './pages/LiveTracking/GameAnalysisShotTracking';
 // import DrawPlay from './pages/LiveTracking/DrawPlay'; // Tactical drawings hidden for MVP
 import QuickStats from './pages/LiveTracking/QuickStats';
 import { ToastProvider } from './contexts/ToastContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { Login } from './components/Login';
-import { FEATURE_FLAGS } from './config/featureFlags';
+import { useGameStore } from './stores/gameStore';
+
+// Smart router component for shot tracking
+const ShotTrackingRouter = () => {
+  const { currentGame } = useGameStore();
+
+  // Route based on analysis mode
+  if (currentGame?.analysisMode === 'game_analysis') {
+    return <GameAnalysisShotTracking />;
+  }
+
+  return <ShotTracking />;
+};
 
 const AuthenticatedApp = () => {
   return (
@@ -35,7 +48,7 @@ const AuthenticatedApp = () => {
         {/* <Route path="/training" element={<Layout><Training /></Layout>} /> */}
 
         {/* Live tracking subpages */}
-        <Route path="/live/tracking" element={<ShotTracking />} />
+        <Route path="/live/tracking" element={<ShotTrackingRouter />} />
         {/* Tactical drawings hidden for MVP - set ENABLE_TACTICAL_DRAWINGS to true in featureFlags.ts to re-enable */}
         {/* <Route path="/live/draw" element={<DrawPlay />} /> */}
         <Route path="/live/stats" element={<QuickStats />} />

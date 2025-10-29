@@ -78,7 +78,7 @@ const GameSelector: React.FC<GameSelectorProps> = ({
 
     if (searchTerm) {
       filtered = games.filter(game =>
-        game.awayTeamName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        game.awayTeamName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
         new Date(game.date).toLocaleDateString().includes(searchTerm)
       );
     }

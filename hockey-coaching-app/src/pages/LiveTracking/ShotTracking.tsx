@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useGameStore } from '../../stores/gameStore';
 import TrackingModeSelector from '../../components/TrackingModeSelector';
 import PenaltyDurationModal from '../../components/PenaltyDurationModal';
+import FaceoffLocationPopup from '../../components/FaceoffLocationPopup';
 import {
   ArrowLeft,
   Play,
@@ -16,7 +17,7 @@ import {
   Users,
   Zap
 } from 'lucide-react';
-import type { ShotResult, TeamSide, TrackingMode, RinkSide } from '../../types';
+import type { ShotResult, TeamSide, TrackingScope, RinkSide, FaceoffZone } from '../../types';
 import { dbHelpers } from '../../db';
 
 const ShotTracking: React.FC = () => {
@@ -26,11 +27,15 @@ const ShotTracking: React.FC = () => {
   
   const [showShotPopup, setShowShotPopup] = useState(false);
   const [showGoalAgainstPopup, setShowGoalAgainstPopup] = useState(false);
+  const [showGoalReasonPopup, setShowGoalReasonPopup] = useState(false);
   const [clickPosition, setClickPosition] = useState({ x: 0, y: 0 });
   const [normalizedCoords, setNormalizedCoords] = useState({ x: 0, y: 0 });
   const [capturedGameTime, setCapturedGameTime] = useState<number>(0); // Capture gameTime when shot happens
   const [isDoubleTap, setIsDoubleTap] = useState(false);
+  const [pendingShotData, setPendingShotData] = useState<{isOpponentShot: boolean} | null>(null);
   const [showFaceoffButtons, setShowFaceoffButtons] = useState(false);
+  const [showFaceoffLocationPopup, setShowFaceoffLocationPopup] = useState(false);
+  const [selectedFaceoffZone, setSelectedFaceoffZone] = useState<FaceoffZone | null>(null);
   const [showStartTrackingButton, setShowStartTrackingButton] = useState(true);
   const [showTimeAdjust, setShowTimeAdjust] = useState(false);
   const [timeAdjustInput, setTimeAdjustInput] = useState('');
@@ -55,8 +60,7 @@ const ShotTracking: React.FC = () => {
     undoLastAction,
     canUndo,
     adjustTime,
-    addFaceoffWin,
-    addFaceoffLoss,
+    addFaceoff,
     setTrackingMode,
     getTrackingMode,
     setCurrentGame,
@@ -69,27 +73,27 @@ const ShotTracking: React.FC = () => {
   // Keyboard handler for undo
   useEffect(() => {
     const handleKeyPress = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() === 'z' && !showShotPopup && !showGoalAgainstPopup && canUndo()) {
+      if (event.key.toLowerCase() === 'z' && !showShotPopup && !showGoalAgainstPopup && !showGoalReasonPopup && canUndo()) {
         handleUndo();
       }
     };
 
     window.addEventListener('keydown', handleKeyPress);
     return () => window.removeEventListener('keydown', handleKeyPress);
-  }, [showShotPopup, showGoalAgainstPopup, canUndo]);
+  }, [showShotPopup, showGoalAgainstPopup, showGoalReasonPopup, canUndo]);
 
-  // Check if tracking mode and side are set, if not show selectors
+  // Check if tracking scope and side are set, if not show selectors
   useEffect(() => {
-    if (currentGame && !currentGame.trackingMode) {
+    if (currentGame && !currentGame.trackingScope) {
       setShowModeSelector(true);
-    } else if (currentGame && currentGame.trackingMode && !currentGame.initialTeamSide) {
+    } else if (currentGame && currentGame.trackingScope && !currentGame.initialTeamSide) {
       setShowSideSelector(true);
     }
   }, [currentGame]);
 
   // Manage start tracking button and faceoff ribbon
   useEffect(() => {
-    if (currentGame && !isTracking && currentGame.trackingMode) {
+    if (currentGame && !isTracking && currentGame.trackingScope) {
       setShowStartTrackingButton(true);
       setShowFaceoffButtons(false);
     } else {
@@ -106,7 +110,7 @@ const ShotTracking: React.FC = () => {
   const handlePlayPause = () => {
     if (isTracking && !isPaused) {
       pauseTracking();
-      setShowFaceoffButtons(true); // Show faceoff ribbon when pausing
+      setShowFaceoffLocationPopup(true); // Show zone selector when pausing
     } else if (isTracking && isPaused) {
       resumeTracking();
       setShowFaceoffButtons(false); // Hide faceoff ribbon when resuming
@@ -182,7 +186,7 @@ const ShotTracking: React.FC = () => {
     return { x: normalizedX, y: normalizedY };
   }, [currentGame]);
 
-  const handleModeSelect = async (mode: TrackingMode) => {
+  const handleModeSelect = async (mode: TrackingScope) => {
     await setTrackingMode(mode);
     setShowModeSelector(false);
     // After setting mode, check if side needs to be selected
@@ -205,7 +209,7 @@ const ShotTracking: React.FC = () => {
   };
 
   const handleRinkClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    if (showShotPopup || showGoalAgainstPopup || !currentGame?.trackingMode) return;
+    if (showShotPopup || showGoalAgainstPopup || showGoalReasonPopup || !currentGame?.trackingScope) return;
 
     const trackingMode = getTrackingMode();
     const clientX = event.clientX;
@@ -277,6 +281,14 @@ const ShotTracking: React.FC = () => {
   const handleShotResult = async (result: ShotResult, isOpponentShot: boolean = false) => {
     if (!currentGame) return;
 
+    // If goal is selected, show goal reason popup instead of recording immediately
+    if (result === 'goal') {
+      setPendingShotData({ isOpponentShot });
+      setShowShotPopup(false);
+      setShowGoalReasonPopup(true);
+      return;
+    }
+
     const trackingMode = getTrackingMode();
     const { teamSide } = getCurrentTeamSide();
 
@@ -299,13 +311,20 @@ const ShotTracking: React.FC = () => {
     }
     // For 'both' mode, use the isOpponentShot parameter
 
+    // Calculate shooting team's defending side for normalization
+    // If opponent shot, they defend opposite side from us
+    const shootingTeamSide = shotIsOpponentShot
+      ? (teamSide === 'home' ? 'right' : 'left')
+      : (teamSide === 'home' ? 'left' : 'right');
+
     const shotData: any = {
       period: currentGame.currentPeriod || 1,
       x: normalizedCoords.x,
       y: normalizedCoords.y,
       result,
       teamSide,
-      isOpponentShot: shotIsOpponentShot,
+      shootingTeamId: shotIsOpponentShot ? null : currentGame.homeTeamId,
+      shootingTeamSide, // NEW: Track which side shooting team defended
       gameTime: capturedGameTime, // ✅ Use the gameTime captured when rink was clicked
       gameSituation: getCurrentSituation() // ✅ Add current game situation (PP/PK/Even)
     };
@@ -317,23 +336,81 @@ const ShotTracking: React.FC = () => {
 
     await addShot(shotData);
 
-    // Handle goal scoring based on whose shot it was
-    if (result === 'goal') {
-      const gameStore = useGameStore.getState();
-      if (shotIsOpponentShot) {
-        await gameStore.addAwayGoal(); // Opponent goal
-      } else {
-        await gameStore.addHomeGoal(); // Our goal
-      }
-    }
-
-    // Auto-pause on goal or save
-    if (result === 'goal' || result === 'save') {
+    // Auto-pause on save and show zone selector
+    if (result === 'save') {
       pauseTracking();
-      setShowFaceoffButtons(true);
+      setShowFaceoffLocationPopup(true);
     }
 
     setShowShotPopup(false);
+  };
+
+  const handleGoalReasonSelect = async (goalReason: string) => {
+    if (!currentGame || !pendingShotData) return;
+
+    const trackingMode = getTrackingMode();
+    const { teamSide } = getCurrentTeamSide();
+
+    // Determine if this is an opponent shot based on tracking mode
+    let shotIsOpponentShot = pendingShotData.isOpponentShot;
+    let excludeFromStats = false;
+
+    if (trackingMode === 'defense') {
+      // In defense mode, check if this is a double tap (our goal)
+      if (isDoubleTap) {
+        // Double tap in defense mode = our goal, exclude from stats
+        shotIsOpponentShot = false;
+        excludeFromStats = true;
+      } else {
+        // Single tap in defense mode = opponent shot
+        shotIsOpponentShot = true;
+      }
+    } else if (trackingMode === 'attack') {
+      shotIsOpponentShot = false; // In attack mode, all shots are our shots
+    }
+    // For 'both' mode, use the isOpponentShot parameter
+
+    // Calculate shooting team's defending side for normalization
+    // If opponent shot, they defend opposite side from us
+    const shootingTeamSide = shotIsOpponentShot
+      ? (teamSide === 'home' ? 'right' : 'left')
+      : (teamSide === 'home' ? 'left' : 'right');
+
+    const shotData: any = {
+      period: currentGame.currentPeriod || 1,
+      x: normalizedCoords.x,
+      y: normalizedCoords.y,
+      result: 'goal' as ShotResult,
+      goalReason, // Add the goal reason
+      teamSide,
+      shootingTeamId: shotIsOpponentShot ? null : currentGame.homeTeamId,
+      shootingTeamSide, // NEW: Track which side shooting team defended
+      gameTime: capturedGameTime,
+      gameSituation: getCurrentSituation()
+    };
+
+    // Only add excludeFromStats if it's true
+    if (excludeFromStats) {
+      shotData.excludeFromStats = true;
+    }
+
+    await addShot(shotData);
+
+    // Handle goal scoring based on whose shot it was
+    const gameStore = useGameStore.getState();
+    if (shotIsOpponentShot) {
+      await gameStore.addAwayGoal(); // Opponent goal
+    } else {
+      await gameStore.addHomeGoal(); // Our goal
+    }
+
+    // Auto-pause and auto-record center faceoff (goals always result in center ice faceoff)
+    pauseTracking();
+    setSelectedFaceoffZone('center_ice');
+    setShowFaceoffButtons(true);
+
+    setShowGoalReasonPopup(false);
+    setPendingShotData(null);
   };
 
   const handleGoalAgainst = async (reason: string) => {
@@ -343,6 +420,7 @@ const ShotTracking: React.FC = () => {
       period: currentGame.currentPeriod || 1,
       x: normalizedCoords.x,
       y: normalizedCoords.y,
+      gameTime: capturedGameTime,
       reason
     });
 
@@ -350,8 +428,9 @@ const ShotTracking: React.FC = () => {
     const gameStore = useGameStore.getState();
     await gameStore.addAwayGoal();
 
-    // Auto-pause and show faceoff ribbon after goal against
+    // Auto-pause and auto-record center faceoff after goal against
     pauseTracking();
+    setSelectedFaceoffZone('center_ice');
     setShowFaceoffButtons(true);
 
     setShowGoalAgainstPopup(false);
@@ -360,6 +439,8 @@ const ShotTracking: React.FC = () => {
   const closePopups = () => {
     setShowShotPopup(false);
     setShowGoalAgainstPopup(false);
+    setShowGoalReasonPopup(false);
+    setPendingShotData(null);
     if (tapTimeoutRef.current) {
       clearTimeout(tapTimeoutRef.current);
       tapTimeoutRef.current = null;
@@ -369,17 +450,36 @@ const ShotTracking: React.FC = () => {
   // Faceoff tracking handlers
   const handleStartTracking = () => {
     setShowStartTrackingButton(false);
-    setShowFaceoffButtons(true); // Show faceoff ribbon when starting period
+    // Auto-set center ice for period start
+    setSelectedFaceoffZone('center_ice');
+    setShowFaceoffButtons(true);
   };
 
   const handleFaceoffWon = async () => {
-    await addFaceoffWin();
+    if (!selectedFaceoffZone) return;
+
+    await addFaceoff(selectedFaceoffZone, true);
+
+    // Reset state
     setShowFaceoffButtons(false);
+    setSelectedFaceoffZone(null);
   };
 
   const handleFaceoffLost = async () => {
-    await addFaceoffLoss();
+    if (!selectedFaceoffZone) return;
+
+    await addFaceoff(selectedFaceoffZone, false);
+
+    // Reset state
     setShowFaceoffButtons(false);
+    setSelectedFaceoffZone(null);
+  };
+
+  const handleFaceoffZoneSelect = (zone: FaceoffZone) => {
+    // Store the zone and show faceoff buttons
+    setSelectedFaceoffZone(zone);
+    setShowFaceoffLocationPopup(false);
+    setShowFaceoffButtons(true);
   };
 
   const handleFaceoffPlayPause = () => {
@@ -728,31 +828,43 @@ const ShotTracking: React.FC = () => {
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  onClick={() => handleShotResult('goal', isOpponentShot)}
-                  className="bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-2 rounded text-sm"
-                >
-                  Goal
-                </button>
-                <button
-                  onClick={() => handleShotResult('save', isOpponentShot)}
-                  className="bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-2 rounded text-sm"
-                >
-                  Save
-                </button>
-                <button
-                  onClick={() => handleShotResult('miss', isOpponentShot)}
-                  className="bg-gray-500 hover:bg-gray-600 text-white font-bold py-3 px-2 rounded text-sm"
-                >
-                  Miss
-                </button>
-                <button
-                  onClick={() => handleShotResult('blocked', isOpponentShot)}
-                  className="bg-orange-500 hover:bg-orange-600 text-white font-bold py-3 px-2 rounded text-sm"
-                >
-                  Blocked
-                </button>
+              <div className="space-y-2">
+                {/* Top row - 3 most common results */}
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    onClick={() => handleShotResult('goal', isOpponentShot)}
+                    className="bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-2 rounded text-sm"
+                  >
+                    Goal
+                  </button>
+                  <button
+                    onClick={() => handleShotResult('save', isOpponentShot)}
+                    className="bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-2 rounded text-sm"
+                  >
+                    Save
+                  </button>
+                  <button
+                    onClick={() => handleShotResult('rebound', isOpponentShot)}
+                    className="bg-cyan-500 hover:bg-cyan-600 text-white font-bold py-3 px-2 rounded text-sm"
+                  >
+                    Rebound
+                  </button>
+                </div>
+                {/* Bottom row - 2 less common results */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => handleShotResult('miss', isOpponentShot)}
+                    className="bg-gray-500 hover:bg-gray-600 text-white font-bold py-3 px-2 rounded text-sm"
+                  >
+                    Miss
+                  </button>
+                  <button
+                    onClick={() => handleShotResult('blocked', isOpponentShot)}
+                    className="bg-orange-500 hover:bg-orange-600 text-white font-bold py-3 px-2 rounded text-sm"
+                  >
+                    Blocked
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -777,10 +889,10 @@ const ShotTracking: React.FC = () => {
           </div>
           <div className="space-y-2">
             <button
-              onClick={() => handleGoalAgainst('Bad coverage')}
+              onClick={() => handleGoalAgainst('Breakaway')}
               className="w-full bg-red-500 hover:bg-red-600 text-white font-bold py-3 px-4 rounded text-sm"
             >
-              Bad Coverage
+              Breakaway
             </button>
             <button
               onClick={() => handleGoalAgainst('Duel lost')}
@@ -802,6 +914,59 @@ const ShotTracking: React.FC = () => {
             </button>
           </div>
         </div>
+      )}
+
+      {/* Goal Reason Popup */}
+      {showGoalReasonPopup && (
+        <div
+          className="absolute pointer-events-auto bg-white rounded-lg shadow-lg p-4"
+          style={{
+            left: Math.min(clickPosition.x - 125, window.innerWidth - 270),
+            top: Math.min(clickPosition.y - 140, window.innerHeight - 320),
+            width: '250px'
+          }}
+        >
+          <div className="flex justify-between items-center mb-3">
+            <h3 className="font-semibold text-green-600">Goal Reason</h3>
+            <button onClick={closePopups} className="text-gray-400 hover:text-gray-600">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-sm text-gray-600 mb-3">How was the goal scored?</p>
+          <div className="space-y-2">
+            <button
+              onClick={() => handleGoalReasonSelect('Breakaway')}
+              className="w-full bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-4 rounded text-sm"
+            >
+              Breakaway
+            </button>
+            <button
+              onClick={() => handleGoalReasonSelect('Screen/deflect')}
+              className="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-4 rounded text-sm"
+            >
+              Screen/Deflect
+            </button>
+            <button
+              onClick={() => handleGoalReasonSelect('Duel won')}
+              className="w-full bg-purple-500 hover:bg-purple-600 text-white font-bold py-3 px-4 rounded text-sm"
+            >
+              Duel Won
+            </button>
+            <button
+              onClick={() => handleGoalReasonSelect('Other')}
+              className="w-full bg-gray-500 hover:bg-gray-600 text-white font-bold py-3 px-4 rounded text-sm"
+            >
+              Other
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Faceoff Location Popup */}
+      {showFaceoffLocationPopup && (
+        <FaceoffLocationPopup
+          onSelect={handleFaceoffZoneSelect}
+        />
       )}
 
       {/* Start Game Button - Centered */}
@@ -828,9 +993,9 @@ const ShotTracking: React.FC = () => {
             {/* Quick Mode Switcher - Compact Pills */}
             <div className="flex justify-center space-x-2">
               {[
-                { id: 'attack' as TrackingMode, name: 'Attack', icon: Target },
-                { id: 'defense' as TrackingMode, name: 'Defense', icon: Shield },
-                { id: 'both' as TrackingMode, name: 'Both', icon: Users }
+                { id: 'attack' as TrackingScope, name: 'Attack', icon: Target },
+                { id: 'defense' as TrackingScope, name: 'Defense', icon: Shield },
+                { id: 'both' as TrackingScope, name: 'Both', icon: Users }
               ].map((mode) => {
                 const isSelected = getTrackingMode() === mode.id;
                 return (

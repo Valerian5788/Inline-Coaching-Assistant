@@ -1,120 +1,227 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useGameStore } from '../../stores/gameStore';
-import { ArrowLeft, Target, Percent, Shield } from 'lucide-react';
+import { ArrowLeft, TrendingUp, AlertTriangle, Target, CheckCircle } from 'lucide-react';
+import { normalizeShot } from '../../utils/shotNormalization';
+import { calculateNormalizedFaceoffStats, getBestWorstZones, getFaceoffZoneShortName } from '../../utils/faceoffTracking';
 import type { Shot } from '../../types';
 
 const QuickStats: React.FC = () => {
   const navigate = useNavigate();
-  const { currentGame, shots: allShots, events, isTracking, getTrackingMode } = useGameStore();
-  const [displayedShots, setDisplayedShots] = useState<Shot[]>([]);
-  const [displayedOpponentShots, setDisplayedOpponentShots] = useState<Shot[]>([]);
-  const [faceoffStats, setFaceoffStats] = useState({ wins: 0, losses: 0 });
+  const { currentGame, shots: allShots, faceoffs: allFaceoffs, getTrackingMode } = useGameStore();
   const [selectedPeriod, setSelectedPeriod] = useState<number | 'all'>('all');
-
-  useEffect(() => {
-    if (!currentGame) return;
-
-    // Filter shots and faceoffs based on selected period
-    let filteredAllShots: Shot[];
-    let filteredEvents;
-
-    if (selectedPeriod === 'all') {
-      filteredAllShots = allShots;
-      filteredEvents = events.filter(event =>
-        event.type === 'faceoff_won' || event.type === 'faceoff_lost'
-      );
-    } else {
-      filteredAllShots = allShots.filter(shot => shot.period === selectedPeriod);
-      filteredEvents = events.filter(event =>
-        event.period === selectedPeriod &&
-        (event.type === 'faceoff_won' || event.type === 'faceoff_lost')
-      );
-    }
-
-    // Separate our shots from opponent shots
-    const ourShots = filteredAllShots.filter(shot => !shot.isOpponentShot);
-    const opponentShots = filteredAllShots.filter(shot => shot.isOpponentShot);
-
-    setDisplayedShots(ourShots);
-    setDisplayedOpponentShots(opponentShots);
-
-    const wins = filteredEvents.filter(event => event.type === 'faceoff_won').length;
-    const losses = filteredEvents.filter(event => event.type === 'faceoff_lost').length;
-    setFaceoffStats({ wins, losses });
-  }, [currentGame, allShots, events, selectedPeriod]);
-
-  // Auto-refresh every 5 seconds if game is live
-  useEffect(() => {
-    if (!isTracking || !currentGame) return;
-    
-    const interval = setInterval(() => {
-      // Trigger re-render by updating timestamp (this will re-run the effect above)
-      // The useGameStore already updates when shots/events change, so this is just for safety
-    }, 5000);
-    
-    return () => clearInterval(interval);
-  }, [isTracking, currentGame]);
 
   if (!currentGame) {
     navigate('/live');
     return null;
   }
 
-  const currentPeriod = currentGame.currentPeriod || 1;
   const trackingMode = getTrackingMode();
 
-  // Our team stats (filter out shots excluded from stats for percentages)
-  const ourGoals = displayedShots.filter(shot => shot.result === 'goal').length;
-  const ourShotsForStats = displayedShots.filter(shot => !shot.excludeFromStats);
-  const ourGoalsForStats = ourShotsForStats.filter(shot => shot.result === 'goal').length;
-  const ourTotalShots = displayedShots.length;
-  const ourShootingPercentage = ourShotsForStats.length > 0 ? (ourGoalsForStats / ourShotsForStats.length) * 100 : 0;
+  // Filter shots based on selected period
+  const filteredShots = useMemo(() => {
+    return selectedPeriod === 'all'
+      ? allShots
+      : allShots.filter(shot => shot.period === selectedPeriod);
+  }, [allShots, selectedPeriod]);
 
-  // Opponent team stats (filter out shots excluded from stats for percentages)
-  const opponentGoals = displayedOpponentShots.filter(shot => shot.result === 'goal').length;
-  const opponentShotsForStats = displayedOpponentShots.filter(shot => !shot.excludeFromStats);
-  const opponentTotalShots = displayedOpponentShots.length;
+  // Filter faceoffs based on selected period
+  const filteredFaceoffs = useMemo(() => {
+    return selectedPeriod === 'all'
+      ? allFaceoffs
+      : allFaceoffs.filter(faceoff => faceoff.period === selectedPeriod);
+  }, [allFaceoffs, selectedPeriod]);
 
-  // Save percentage (opponent shots we saved, excluding those marked as excludeFromStats)
-  const opponentSaves = opponentShotsForStats.filter(shot => shot.result === 'save').length;
-  const savePercentage = opponentShotsForStats.length > 0 ? (opponentSaves / opponentShotsForStats.length) * 100 : 0;
+  // Separate and normalize our shots and opponent shots
+  const { normalizedOurShots, normalizedOpponentShots } = useMemo(() => {
+    const ourShots: Shot[] = [];
+    const opponentShots: Shot[] = [];
 
-  const faceoffTotal = faceoffStats.wins + faceoffStats.losses;
-  const faceoffPercentage = faceoffTotal > 0 ? (faceoffStats.wins / faceoffTotal) * 100 : 0;
+    filteredShots.forEach(shot => {
+      // Use shootingTeamId to determine ownership
+      if (shot.shootingTeamId === currentGame.homeTeamId) {
+        ourShots.push(shot);
+      } else if (shot.shootingTeamId === null) {
+        // Opponent shot (shootingTeamId is null for opponent)
+        opponentShots.push(shot);
+      }
+    });
 
-  // Helper function to format game time
-  const formatGameTime = (gameTimeSeconds?: number): string => {
-    if (gameTimeSeconds === undefined || gameTimeSeconds === null) return 'Unknown';
-    const mins = Math.floor(gameTimeSeconds / 60);
-    const secs = gameTimeSeconds % 60;
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-  };
+    return {
+      normalizedOurShots: ourShots.map(shot => normalizeShot(shot, currentGame)),
+      normalizedOpponentShots: opponentShots.map(shot => normalizeShot(shot, currentGame))
+    };
+  }, [filteredShots, currentGame]);
 
-  // Get all goals with their times
-  const ourGoalsWithTime = displayedShots
-    .filter(shot => shot.result === 'goal')
-    .sort((a, b) => (a.gameTime || 0) - (b.gameTime || 0));
+  // Calculate key stats
+  const stats = useMemo(() => {
+    // Our shots stats (exclude shots marked excludeFromStats)
+    const ourShotsForStats = normalizedOurShots.filter(s => !s.excludeFromStats);
+    const ourGoals = ourShotsForStats.filter(s => s.result === 'goal').length;
+    const ourShootingPct = ourShotsForStats.length > 0
+      ? (ourGoals / ourShotsForStats.length) * 100
+      : 0;
 
-  const opponentGoalsWithTime = displayedOpponentShots
-    .filter(shot => shot.result === 'goal')
-    .sort((a, b) => (a.gameTime || 0) - (b.gameTime || 0));
+    // Opponent shots stats
+    const opponentShotsForStats = normalizedOpponentShots.filter(s => !s.excludeFromStats);
+    const opponentGoals = opponentShotsForStats.filter(s => s.result === 'goal').length;
+    const saves = opponentShotsForStats.filter(s => s.result === 'save').length;
+    const savePct = opponentShotsForStats.length > 0
+      ? (saves / opponentShotsForStats.length) * 100
+      : 0;
 
-  // Powerplay stats
-  const ppShots = displayedShots.filter(shot => shot.gameSituation === 'powerplay' && !shot.excludeFromStats);
-  const ppGoals = ppShots.filter(shot => shot.result === 'goal').length;
-  const ppPercentage = ppShots.length > 0 ? (ppGoals / ppShots.length) * 100 : 0;
+    // Faceoff stats using new zone tracking system
+    const faceoffStats = filteredFaceoffs.length > 0
+      ? calculateNormalizedFaceoffStats(filteredFaceoffs, currentGame.homeTeamId)
+      : null;
+    const faceoffWins = faceoffStats?.won || 0;
+    const faceoffTotal = faceoffStats?.total || 0;
+    const faceoffPct = faceoffStats?.winPercentage || 0;
 
-  // Penalty kill stats
-  const pkShots = displayedOpponentShots.filter(shot => shot.gameSituation === 'penalty_kill' && !shot.excludeFromStats);
-  const pkGoalsAgainst = pkShots.filter(shot => shot.result === 'goal').length;
-  const pkSaves = pkShots.filter(shot => shot.result === 'save').length;
-  const pkSavePercentage = pkShots.length > 0 ? (pkSaves / pkShots.length) * 100 : 0;
+    // Zone analysis - where are we shooting from?
+    const highDangerShots = ourShotsForStats.filter(s => {
+      const x = s.normalizedX;
+      const y = s.normalizedY;
+      // High danger: close to goal (x > 0.7) and centered (0.35 < y < 0.65)
+      return x > 0.7 && y > 0.35 && y < 0.65;
+    }).length;
 
-  // Create enhanced rink visualization with background image
-  const renderEnhancedRink = () => {
+    const highDangerPct = ourShotsForStats.length > 0
+      ? (highDangerShots / ourShotsForStats.length) * 100
+      : 0;
+
+    // Where is opponent scoring?
+    const opponentHighDangerGoals = normalizedOpponentShots.filter(s => {
+      if (s.result !== 'goal') return false;
+      const x = s.normalizedX;
+      const y = s.normalizedY;
+      return x > 0.7 && y > 0.35 && y < 0.65;
+    }).length;
+
+    // Get best/worst faceoff zones
+    const bestWorstZones = faceoffStats ? getBestWorstZones(faceoffStats) : { best: null, worst: null };
+
+    return {
+      ourShots: normalizedOurShots.length,
+      ourGoals,
+      ourShootingPct,
+      opponentShots: normalizedOpponentShots.length,
+      opponentGoals,
+      saves,
+      savePct,
+      faceoffWins,
+      faceoffTotal,
+      faceoffPct,
+      faceoffStats,
+      bestWorstZones,
+      highDangerShots,
+      highDangerPct,
+      opponentHighDangerGoals
+    };
+  }, [normalizedOurShots, normalizedOpponentShots, filteredFaceoffs, currentGame]);
+
+  // Generate actionable insights
+  const insights = useMemo(() => {
+    const insights: Array<{ type: 'success' | 'warning' | 'danger', message: string }> = [];
+
+    // Faceoff insights
+    if (stats.faceoffTotal > 5) {
+      if (stats.faceoffPct < 40) {
+        insights.push({
+          type: 'danger',
+          message: `Faceoff struggles (${stats.faceoffPct.toFixed(0)}%) - Consider changing faceoff takers or adjusting positioning`
+        });
+      } else if (stats.faceoffPct > 60) {
+        insights.push({
+          type: 'success',
+          message: `Dominating faceoffs (${stats.faceoffPct.toFixed(0)}%) - Keep winning puck possession`
+        });
+      }
+
+      // Zone-specific insights
+      if (stats.bestWorstZones.worst && stats.bestWorstZones.worst.winPercentage < 35) {
+        insights.push({
+          type: 'warning',
+          message: `Weak in ${getFaceoffZoneShortName(stats.bestWorstZones.worst.zone)} faceoffs (${stats.bestWorstZones.worst.winPercentage.toFixed(0)}%) - Adjust strategy in this zone`
+        });
+      }
+      if (stats.bestWorstZones.best && stats.bestWorstZones.best.winPercentage > 70) {
+        insights.push({
+          type: 'success',
+          message: `Strong in ${getFaceoffZoneShortName(stats.bestWorstZones.best.zone)} (${stats.bestWorstZones.best.winPercentage.toFixed(0)}%) - Use this zone to your advantage`
+        });
+      }
+    }
+
+    // Shot quality insights
+    if (stats.ourShots >= 5) {
+      if (stats.highDangerPct < 30) {
+        insights.push({
+          type: 'warning',
+          message: `Only ${stats.highDangerPct.toFixed(0)}% high-danger shots - Need to get closer to net`
+        });
+      } else if (stats.highDangerPct > 50) {
+        insights.push({
+          type: 'success',
+          message: `Great shot selection (${stats.highDangerPct.toFixed(0)}% high-danger) - Keep attacking the slot`
+        });
+      }
+    }
+
+    // Shooting percentage insights
+    if (stats.ourShots >= 5) {
+      if (stats.ourShootingPct < 10) {
+        insights.push({
+          type: 'warning',
+          message: `Low shooting % (${stats.ourShootingPct.toFixed(0)}%) - Look for better shooting lanes or rebounds`
+        });
+      } else if (stats.ourShootingPct > 20) {
+        insights.push({
+          type: 'success',
+          message: `Hot shooting (${stats.ourShootingPct.toFixed(0)}%) - Offense is clicking`
+        });
+      }
+    }
+
+    // Defense insights
+    if (stats.opponentShots >= 5) {
+      if (stats.opponentHighDangerGoals > stats.opponentGoals * 0.6) {
+        insights.push({
+          type: 'danger',
+          message: `Allowing too many slot shots - Tighten up defensive coverage in front of net`
+        });
+      }
+
+      if (stats.savePct < 70) {
+        insights.push({
+          type: 'danger',
+          message: `Low save % (${stats.savePct.toFixed(0)}%) - Check goalie or defensive breakdowns`
+        });
+      }
+    }
+
+    // Score differential insight
+    const scoreDiff = (currentGame.homeScore ?? 0) - (currentGame.awayScore ?? 0);
+    if (scoreDiff <= -2) {
+      insights.push({
+        type: 'danger',
+        message: `Down by ${Math.abs(scoreDiff)} - Need more shots and better chances`
+      });
+    } else if (scoreDiff >= 2) {
+      insights.push({
+        type: 'success',
+        message: `Leading by ${scoreDiff} - Maintain defensive structure`
+      });
+    }
+
+    return insights;
+  }, [stats, currentGame]);
+
+  // Render rink with shots
+  const renderRink = () => {
     return (
-      <div className="relative border-2 border-gray-300 rounded-lg mx-auto overflow-hidden" style={{ width: '100%', maxWidth: '600px', height: '300px' }}>
+      <div className="relative border-2 border-gray-300 rounded-lg mx-auto overflow-hidden"
+           style={{ width: '100%', maxWidth: '600px', height: '300px' }}>
         {/* Background rink image */}
         <img
           src="/images/rink.png"
@@ -123,52 +230,47 @@ const QuickStats: React.FC = () => {
           style={{ opacity: 0.3 }}
         />
 
-        {/* Rink container for shots */}
+        {/* Shot overlay */}
         <div className="absolute inset-0">
-
-        {/* Our shots (blue dots, goals are larger) */}
-        {displayedShots.map((shot) => {
-          return (
+          {/* Our shots - always attacking right */}
+          {normalizedOurShots.map((shot, idx) => (
             <div
-              key={`our-${shot.id}`}
+              key={`our-${shot.id || idx}`}
               className={`absolute rounded-full ${
                 shot.result === 'goal'
-                  ? 'w-4 h-4 bg-blue-700 ring-2 ring-blue-300'
-                  : 'w-2.5 h-2.5 bg-blue-500'
+                  ? 'w-4 h-4 bg-green-600 ring-2 ring-green-300'
+                  : shot.result === 'save'
+                  ? 'w-2.5 h-2.5 bg-blue-500'
+                  : 'w-2.5 h-2.5 bg-blue-400'
               } shadow-lg`}
               style={{
-                left: `${shot.x * 100}%`,
-                top: `${shot.y * 100}%`,
+                left: `${shot.normalizedX * 100}%`,
+                top: `${shot.normalizedY * 100}%`,
                 transform: 'translate(-50%, -50%)',
                 zIndex: shot.result === 'goal' ? 20 : 10
               }}
-              title={`Our ${shot.result} - Period ${shot.period}`}
+              title={`Our ${shot.result} - P${shot.period} ${(shot as any).zone || ''}`}
             />
-          );
-        })}
+          ))}
 
-        {/* Opponent shots (red dots, goals are larger) */}
-        {displayedOpponentShots.map((shot) => {
-          return (
+          {/* Opponent shots - attacking left (our defense) */}
+          {normalizedOpponentShots.map((shot, idx) => (
             <div
-              key={`opp-${shot.id}`}
+              key={`opp-${shot.id || idx}`}
               className={`absolute rounded-full ${
                 shot.result === 'goal'
                   ? 'w-4 h-4 bg-red-700 ring-2 ring-red-300'
-                  : shot.result === 'save'
-                  ? 'w-2.5 h-2.5 bg-green-500'  // Green for saves (good for us)
-                  : 'w-2.5 h-2.5 bg-red-500'
+                  : 'w-2.5 h-2.5 bg-red-400'
               } shadow-lg`}
               style={{
-                left: `${shot.x * 100}%`,
-                top: `${shot.y * 100}%`,
+                left: `${shot.normalizedX * 100}%`,
+                top: `${shot.normalizedY * 100}%`,
                 transform: 'translate(-50%, -50%)',
                 zIndex: shot.result === 'goal' ? 20 : 10
               }}
-              title={`Opponent ${shot.result} - Period ${shot.period}`}
+              title={`Opponent ${shot.result} - P${shot.period}`}
             />
-          );
-        })}
+          ))}
         </div>
       </div>
     );
@@ -180,28 +282,26 @@ const QuickStats: React.FC = () => {
       <div className="flex items-center justify-between mb-6">
         <button
           onClick={() => navigate('/live')}
-          className="flex items-center space-x-2 bg-blue-600 text-white px-4 py-3 rounded-lg font-semibold text-lg hover:bg-blue-700 transition-colors"
+          className="flex items-center space-x-2 bg-blue-600 text-white px-4 py-3 rounded-lg font-semibold hover:bg-blue-700 transition-colors"
         >
-          <ArrowLeft className="w-6 h-6" />
+          <ArrowLeft className="w-5 h-5" />
           <span>Back to Game</span>
         </button>
         <div className="text-center">
-          <h1 className="text-2xl font-bold mb-2">
-            {selectedPeriod === 'all' ? 'Game Stats' : `Period ${selectedPeriod} Stats`}
-          </h1>
-          <div className="flex items-center justify-center space-x-4 text-lg">
+          <h1 className="text-2xl font-bold mb-1">Live Stats</h1>
+          <div className="flex items-center justify-center space-x-3 text-xl">
             <span className="font-bold text-blue-600">{currentGame.homeScore || 0}</span>
             <span className="text-gray-400">-</span>
             <span className="font-bold text-red-600">{currentGame.awayScore || 0}</span>
             <span className="text-gray-400">•</span>
-            <span className="text-gray-600">P{currentPeriod}</span>
+            <span className="text-gray-600">P{currentGame.currentPeriod || 1}</span>
           </div>
         </div>
-        <div className="w-32"></div> {/* Spacer */}
+        <div className="w-32"></div>
       </div>
 
-      {/* Period Filter Buttons */}
-      <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
+      {/* Period Filter */}
+      <div className="bg-white rounded-lg shadow-lg p-3 mb-6">
         <div className="flex justify-center space-x-2">
           <button
             onClick={() => setSelectedPeriod('all')}
@@ -211,32 +311,32 @@ const QuickStats: React.FC = () => {
                 : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
             }`}
           >
-            All Game
+            Full Game
           </button>
           <button
             onClick={() => setSelectedPeriod(1)}
-            className={`px-4 py-2 rounded-lg font-medium transition-colors ${
+            className={`px-3 py-2 rounded-lg font-medium transition-colors ${
               selectedPeriod === 1
                 ? 'bg-blue-600 text-white'
                 : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
             }`}
           >
-            Period 1
+            P1
           </button>
           <button
             onClick={() => setSelectedPeriod(2)}
-            className={`px-4 py-2 rounded-lg font-medium transition-colors ${
+            className={`px-3 py-2 rounded-lg font-medium transition-colors ${
               selectedPeriod === 2
                 ? 'bg-blue-600 text-white'
                 : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
             }`}
           >
-            Period 2
+            P2
           </button>
-          {currentGame.hasOvertime && currentPeriod > 2 && (
+          {currentGame.hasOvertime && currentGame.currentPeriod && currentGame.currentPeriod > 2 && (
             <button
               onClick={() => setSelectedPeriod(3)}
-              className={`px-4 py-2 rounded-lg font-medium transition-colors ${
+              className={`px-3 py-2 rounded-lg font-medium transition-colors ${
                 selectedPeriod === 3
                   ? 'bg-blue-600 text-white'
                   : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
@@ -248,292 +348,196 @@ const QuickStats: React.FC = () => {
         </div>
       </div>
 
-      {/* Shot Count - Dynamic based on tracking mode */}
-      <div className="bg-white rounded-lg shadow-lg p-6 mb-6">
-        {trackingMode === 'attack' && (
-          <>
-            <h2 className="text-xl font-semibold text-center mb-4">
-              Our Shots {selectedPeriod === 'all' ? 'This Game' : `Period ${selectedPeriod}`}
-            </h2>
-            <div className="text-center">
-              <div className="text-6xl font-bold text-blue-600 mb-2">{ourTotalShots}</div>
-              <div className="text-xl text-gray-600">Total Shots</div>
-              <div className="text-lg text-green-600 mt-2">{ourGoals} Goals</div>
-            </div>
-          </>
-        )}
-
-        {trackingMode === 'defense' && (
-          <>
-            <h2 className="text-xl font-semibold text-center mb-4">
-              Opponent Shots {selectedPeriod === 'all' ? 'This Game' : `Period ${selectedPeriod}`}
-            </h2>
-            <div className="text-center">
-              <div className="text-6xl font-bold text-red-600 mb-2">{opponentTotalShots}</div>
-              <div className="text-xl text-gray-600">Opponent Shots</div>
-              <div className="text-lg text-green-600 mt-2">{opponentSaves} Saves Made</div>
-              <div className="text-lg text-red-600 mt-1">{opponentGoals} Goals Against</div>
-            </div>
-          </>
-        )}
-
-        {trackingMode === 'both' && (
-          <>
-            <h2 className="text-xl font-semibold text-center mb-4">
-              Complete Stats {selectedPeriod === 'all' ? 'This Game' : `Period ${selectedPeriod}`}
-            </h2>
-            <div className="grid grid-cols-2 gap-6 text-center">
-              <div>
-                <div className="text-4xl font-bold text-blue-600 mb-2">{ourTotalShots}</div>
-                <div className="text-lg text-gray-600">Our Shots</div>
-                <div className="text-md text-green-600">{ourGoals} Goals</div>
-              </div>
-              <div>
-                <div className="text-4xl font-bold text-red-600 mb-2">{opponentTotalShots}</div>
-                <div className="text-lg text-gray-600">Opp Shots</div>
-                <div className="text-md text-green-600">{opponentSaves} Saves</div>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* Enhanced Rink Visualization */}
-      <div className="bg-white rounded-lg shadow-lg p-6 mb-6">
-        <h3 className="text-xl font-semibold text-center mb-2">Shot Map</h3>
-        <div className="text-center text-sm text-gray-600 mb-4">
-          {selectedPeriod === 'all' ? 'All Periods' : `Period ${selectedPeriod}`} • {ourTotalShots + opponentTotalShots} Total Shots
-        </div>
-        {renderEnhancedRink()}
-        <div className="flex flex-wrap justify-center gap-4 mt-6 text-sm">
-          <div className="flex items-center space-x-2 bg-blue-50 px-3 py-2 rounded-lg">
-            <div className="w-2.5 h-2.5 bg-blue-500 rounded-full"></div>
-            <span className="font-medium">Our Shots ({ourTotalShots})</span>
+      {/* Actionable Insights */}
+      {insights.length > 0 && (
+        <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
+          <div className="flex items-center mb-3">
+            <TrendingUp className="w-5 h-5 text-blue-600 mr-2" />
+            <h2 className="text-lg font-bold">Live Insights</h2>
           </div>
-          <div className="flex items-center space-x-2 bg-blue-50 px-3 py-2 rounded-lg">
-            <div className="w-4 h-4 bg-blue-700 rounded-full ring-2 ring-blue-300"></div>
-            <span className="font-medium">Our Goals ({ourGoals})</span>
+          <div className="space-y-2">
+            {insights.map((insight, idx) => (
+              <div
+                key={idx}
+                className={`flex items-start space-x-2 p-3 rounded-lg ${
+                  insight.type === 'success'
+                    ? 'bg-green-50 border border-green-200'
+                    : insight.type === 'warning'
+                    ? 'bg-yellow-50 border border-yellow-200'
+                    : 'bg-red-50 border border-red-200'
+                }`}
+              >
+                {insight.type === 'success' && <CheckCircle className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />}
+                {insight.type === 'warning' && <AlertTriangle className="w-5 h-5 text-yellow-600 flex-shrink-0 mt-0.5" />}
+                {insight.type === 'danger' && <AlertTriangle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />}
+                <p className={`text-sm font-medium ${
+                  insight.type === 'success'
+                    ? 'text-green-900'
+                    : insight.type === 'warning'
+                    ? 'text-yellow-900'
+                    : 'text-red-900'
+                }`}>
+                  {insight.message}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Shot Map */}
+      <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
+        <h3 className="text-lg font-bold text-center mb-3">Shot Map</h3>
+        <div className="text-center text-sm text-gray-600 mb-3">
+          {selectedPeriod === 'all' ? 'Full Game' : `Period ${selectedPeriod}`}
+        </div>
+        {renderRink()}
+
+        {/* Legend */}
+        <div className="flex flex-wrap justify-center gap-3 mt-4 text-xs">
+          <div className="flex items-center space-x-1.5 bg-blue-50 px-2 py-1 rounded">
+            <div className="w-2.5 h-2.5 bg-blue-500 rounded-full"></div>
+            <span>Our Shot ({stats.ourShots})</span>
+          </div>
+          <div className="flex items-center space-x-1.5 bg-green-50 px-2 py-1 rounded">
+            <div className="w-4 h-4 bg-green-600 rounded-full ring-2 ring-green-300"></div>
+            <span>Our Goal ({stats.ourGoals})</span>
           </div>
           {(trackingMode === 'defense' || trackingMode === 'both') && (
             <>
-              <div className="flex items-center space-x-2 bg-red-50 px-3 py-2 rounded-lg">
-                <div className="w-2.5 h-2.5 bg-red-500 rounded-full"></div>
-                <span className="font-medium">Opp Shots ({opponentTotalShots})</span>
+              <div className="flex items-center space-x-1.5 bg-red-50 px-2 py-1 rounded">
+                <div className="w-2.5 h-2.5 bg-red-400 rounded-full"></div>
+                <span>Opp Shot ({stats.opponentShots})</span>
               </div>
-              <div className="flex items-center space-x-2 bg-green-50 px-3 py-2 rounded-lg">
-                <div className="w-2.5 h-2.5 bg-green-500 rounded-full"></div>
-                <span className="font-medium">Our Saves ({opponentSaves})</span>
-              </div>
-              <div className="flex items-center space-x-2 bg-red-50 px-3 py-2 rounded-lg">
+              <div className="flex items-center space-x-1.5 bg-red-50 px-2 py-1 rounded">
                 <div className="w-4 h-4 bg-red-700 rounded-full ring-2 ring-red-300"></div>
-                <span className="font-medium">Goals Against ({opponentGoals})</span>
+                <span>Goal Against ({stats.opponentGoals})</span>
               </div>
             </>
           )}
         </div>
       </div>
 
-      {/* Goals Timeline */}
-      {(ourGoalsWithTime.length > 0 || opponentGoalsWithTime.length > 0) && (
-        <div className="bg-white rounded-lg shadow-lg p-6 mb-6">
-          <h3 className="text-xl font-semibold mb-4">Goals Timeline</h3>
-          <div className="space-y-2">
-            {/* Combine and sort all goals chronologically */}
-            {[
-              ...ourGoalsWithTime.map(g => ({ ...g, isOurGoal: true })),
-              ...opponentGoalsWithTime.map(g => ({ ...g, isOurGoal: false }))
-            ]
-              .sort((a, b) => (a.gameTime || 0) - (b.gameTime || 0))
-              .map((goal) => (
-                goal.isOurGoal ? (
-                  <div key={goal.id} className="flex items-center justify-between bg-blue-50 border border-blue-200 rounded-lg p-3">
-                    <div className="flex items-center space-x-3">
-                      <div className="w-10 h-10 bg-blue-600 rounded-full flex items-center justify-center text-white font-bold">
-                        🏒
-                      </div>
-                      <div>
-                        <div className="font-semibold text-blue-900">Our Goal</div>
-                        <div className="text-sm text-blue-700">
-                          {formatGameTime(goal.gameTime)} • Period {goal.period}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-2xl font-bold text-blue-600">⚫</div>
-                  </div>
-                ) : (
-                  <div key={goal.id} className="flex items-center justify-between bg-red-50 border border-red-200 rounded-lg p-3">
-                    <div className="flex items-center space-x-3">
-                      <div className="w-10 h-10 bg-red-600 rounded-full flex items-center justify-center text-white font-bold">
-                        ⚠️
-                      </div>
-                      <div>
-                        <div className="font-semibold text-red-900">Goal Against</div>
-                        <div className="text-sm text-red-700">
-                          {formatGameTime(goal.gameTime)} • Period {goal.period}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-2xl font-bold text-red-600">⚫</div>
-                  </div>
-                )
-              ))
-            }
+      {/* Key Stats Grid */}
+      <div className="grid grid-cols-3 gap-3 mb-6">
+        {/* Shooting % */}
+        {(trackingMode === 'attack' || trackingMode === 'both') && (
+          <div className="bg-white rounded-lg shadow-lg p-4 text-center">
+            <div className="text-xs font-semibold text-gray-600 mb-1">SHOOTING %</div>
+            <div className="text-3xl font-bold text-blue-600">
+              {stats.ourShootingPct.toFixed(0)}%
+            </div>
+            <div className="text-xs text-gray-500 mt-1">
+              {stats.ourGoals}/{stats.ourShots}
+            </div>
           </div>
-          {ourGoalsWithTime.length === 0 && opponentGoalsWithTime.length === 0 && (
-            <div className="text-center text-gray-500 py-4">
-              No goals scored yet in the selected period(s)
+        )}
+
+        {/* Faceoffs */}
+        <div className="bg-white rounded-lg shadow-lg p-4 text-center">
+          <div className="text-xs font-semibold text-gray-600 mb-1">FACEOFFS</div>
+          <div className="text-3xl font-bold text-purple-600">
+            {stats.faceoffPct.toFixed(0)}%
+          </div>
+          <div className="text-xs text-gray-500 mt-1">
+            {stats.faceoffWins}-{stats.faceoffTotal - stats.faceoffWins}
+          </div>
+        </div>
+
+        {/* Save % or High Danger */}
+        {(trackingMode === 'defense' || trackingMode === 'both') ? (
+          <div className="bg-white rounded-lg shadow-lg p-4 text-center">
+            <div className="text-xs font-semibold text-gray-600 mb-1">SAVE %</div>
+            <div className="text-3xl font-bold text-green-600">
+              {stats.savePct.toFixed(0)}%
+            </div>
+            <div className="text-xs text-gray-500 mt-1">
+              {stats.saves}/{stats.opponentShots}
+            </div>
+          </div>
+        ) : (
+          <div className="bg-white rounded-lg shadow-lg p-4 text-center">
+            <div className="text-xs font-semibold text-gray-600 mb-1">HIGH DANGER</div>
+            <div className="text-3xl font-bold text-orange-600">
+              {stats.highDangerPct.toFixed(0)}%
+            </div>
+            <div className="text-xs text-gray-500 mt-1">
+              {stats.highDangerShots} shots
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Faceoff Zone Breakdown */}
+      {stats.faceoffStats && stats.faceoffTotal >= 3 && (
+        <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
+          <h3 className="text-lg font-bold mb-3 text-gray-900">Faceoff Zone Breakdown</h3>
+          <div className="grid grid-cols-5 gap-2">
+            {Object.entries(stats.faceoffStats.byZone).map(([zone, zoneStats]) => {
+              if (zoneStats.total === 0) return null;
+              const winPct = zoneStats.winPercentage;
+              const colorClass =
+                winPct >= 60 ? 'bg-green-50 border-green-300 text-green-900' :
+                winPct >= 40 ? 'bg-yellow-50 border-yellow-300 text-yellow-900' :
+                'bg-red-50 border-red-300 text-red-900';
+
+              return (
+                <div key={zone} className={`border-2 rounded-lg p-2 text-center ${colorClass}`}>
+                  <div className="text-xs font-semibold mb-1">
+                    {getFaceoffZoneShortName(zone as any)}
+                  </div>
+                  <div className="text-xl font-bold">
+                    {winPct.toFixed(0)}%
+                  </div>
+                  <div className="text-xs opacity-75 mt-0.5">
+                    {zoneStats.won}-{zoneStats.lost}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* What to Focus On */}
+      <div className="bg-gradient-to-r from-blue-600 to-blue-700 rounded-lg shadow-lg p-4 text-white">
+        <h3 className="text-lg font-bold mb-3 flex items-center">
+          <Target className="w-5 h-5 mr-2" />
+          Focus Right Now
+        </h3>
+        <div className="space-y-2 text-sm">
+          {stats.ourShots < 5 && (
+            <div className="bg-white/10 rounded p-2">
+              • Get more shots on net - Need volume to score
+            </div>
+          )}
+          {stats.highDangerPct < 40 && stats.ourShots >= 5 && (
+            <div className="bg-white/10 rounded p-2">
+              • Attack the slot more - Low percentage of high-danger chances
+            </div>
+          )}
+          {stats.faceoffPct < 45 && stats.faceoffTotal >= 5 && (
+            <div className="bg-white/10 rounded p-2">
+              • Win more faceoffs - Losing puck possession battles
+            </div>
+          )}
+          {stats.opponentHighDangerGoals > stats.opponentGoals * 0.5 && stats.opponentGoals > 0 && (
+            <div className="bg-white/10 rounded p-2">
+              • Block passing lanes to slot - Opponents scoring from prime areas
+            </div>
+          )}
+          {insights.length === 0 && stats.ourShots >= 5 && (
+            <div className="bg-white/10 rounded p-2">
+              • Keep playing your game - Stats look solid
+            </div>
+          )}
+          {stats.ourShots < 5 && stats.opponentShots < 5 && stats.faceoffTotal < 5 && (
+            <div className="bg-white/10 rounded p-2 text-gray-300">
+              Not enough data yet - Keep tracking!
             </div>
           )}
         </div>
-      )}
-
-      {/* Dynamic Stats Based on Tracking Mode */}
-      {trackingMode === 'attack' && (
-        <div className="grid grid-cols-2 gap-4">
-          <div className="bg-white rounded-lg shadow-lg p-6 text-center">
-            <div className="flex items-center justify-center mb-2">
-              <Percent className="w-6 h-6 text-green-600 mr-2" />
-              <h3 className="text-lg font-semibold">Shooting %</h3>
-            </div>
-            <div className="text-3xl font-bold text-green-600">
-              {ourShootingPercentage.toFixed(0)}%
-            </div>
-            <div className="text-sm text-gray-600 mt-1">
-              {ourGoalsForStats} goals / {ourShotsForStats.length} shots
-            </div>
-          </div>
-
-          <div className="bg-white rounded-lg shadow-lg p-6 text-center">
-            <div className="flex items-center justify-center mb-2">
-              <Target className="w-6 h-6 text-purple-600 mr-2" />
-              <h3 className="text-lg font-semibold">Faceoffs</h3>
-            </div>
-            <div className="text-3xl font-bold text-purple-600">
-              {faceoffTotal > 0 ? `${faceoffPercentage.toFixed(0)}%` : '0%'}
-            </div>
-            <div className="text-sm text-gray-600 mt-1">
-              {faceoffStats.wins}-{faceoffStats.losses} record
-            </div>
-          </div>
-        </div>
-      )}
-
-      {trackingMode === 'defense' && (
-        <div className="grid grid-cols-2 gap-4">
-          <div className="bg-white rounded-lg shadow-lg p-6 text-center">
-            <div className="flex items-center justify-center mb-2">
-              <Shield className="w-6 h-6 text-blue-600 mr-2" />
-              <h3 className="text-lg font-semibold">Save %</h3>
-            </div>
-            <div className="text-3xl font-bold text-blue-600">
-              {savePercentage.toFixed(0)}%
-            </div>
-            <div className="text-sm text-gray-600 mt-1">
-              {opponentSaves} saves / {opponentShotsForStats.length} opp shots
-            </div>
-          </div>
-
-          <div className="bg-white rounded-lg shadow-lg p-6 text-center">
-            <div className="flex items-center justify-center mb-2">
-              <Target className="w-6 h-6 text-purple-600 mr-2" />
-              <h3 className="text-lg font-semibold">Faceoffs</h3>
-            </div>
-            <div className="text-3xl font-bold text-purple-600">
-              {faceoffTotal > 0 ? `${faceoffPercentage.toFixed(0)}%` : '0%'}
-            </div>
-            <div className="text-sm text-gray-600 mt-1">
-              {faceoffStats.wins}-{faceoffStats.losses} record
-            </div>
-          </div>
-        </div>
-      )}
-
-      {trackingMode === 'both' && (
-        <div className="grid grid-cols-2 gap-4">
-          <div className="bg-white rounded-lg shadow-lg p-6 text-center">
-            <div className="flex items-center justify-center mb-2">
-              <Target className="w-6 h-6 text-green-600 mr-2" />
-              <h3 className="text-lg font-semibold">Our Shooting %</h3>
-            </div>
-            <div className="text-3xl font-bold text-green-600">
-              {ourShootingPercentage.toFixed(0)}%
-            </div>
-            <div className="text-sm text-gray-600 mt-1">
-              {ourGoalsForStats} goals / {ourShotsForStats.length} shots
-            </div>
-          </div>
-
-          <div className="bg-white rounded-lg shadow-lg p-6 text-center">
-            <div className="flex items-center justify-center mb-2">
-              <Shield className="w-6 h-6 text-blue-600 mr-2" />
-              <h3 className="text-lg font-semibold">Our Save %</h3>
-            </div>
-            <div className="text-3xl font-bold text-blue-600">
-              {savePercentage.toFixed(0)}%
-            </div>
-            <div className="text-sm text-gray-600 mt-1">
-              {opponentSaves} saves / {opponentShotsForStats.length} opp shots
-            </div>
-          </div>
-
-          <div className="bg-white rounded-lg shadow-lg p-6 text-center col-span-2">
-            <div className="flex items-center justify-center mb-2">
-              <Target className="w-6 h-6 text-purple-600 mr-2" />
-              <h3 className="text-lg font-semibold">Faceoffs</h3>
-            </div>
-            <div className="text-3xl font-bold text-purple-600">
-              {faceoffTotal > 0 ? `${faceoffPercentage.toFixed(0)}%` : '0%'}
-            </div>
-            <div className="text-sm text-gray-600 mt-1">
-              {faceoffStats.wins}-{faceoffStats.losses} record
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Powerplay / Penalty Kill Stats */}
-      {(ppShots.length > 0 || pkShots.length > 0) && (
-        <>
-          <div className="mt-6 mb-4">
-            <h2 className="text-xl font-semibold text-center">Special Teams</h2>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            {ppShots.length > 0 && (
-              <div className="bg-white rounded-lg shadow-lg p-6 text-center">
-                <div className="flex items-center justify-center mb-2">
-                  <span className="text-2xl mr-2">⚡</span>
-                  <h3 className="text-lg font-semibold">Powerplay</h3>
-                </div>
-                <div className="text-3xl font-bold text-blue-600">
-                  {ppPercentage.toFixed(0)}%
-                </div>
-                <div className="text-sm text-gray-600 mt-1">
-                  {ppGoals} goals / {ppShots.length} shots
-                </div>
-              </div>
-            )}
-
-            {pkShots.length > 0 && (
-              <div className="bg-white rounded-lg shadow-lg p-6 text-center">
-                <div className="flex items-center justify-center mb-2">
-                  <span className="text-2xl mr-2">🛡️</span>
-                  <h3 className="text-lg font-semibold">Penalty Kill</h3>
-                </div>
-                <div className="text-3xl font-bold text-green-600">
-                  {pkSavePercentage.toFixed(0)}%
-                </div>
-                <div className="text-sm text-gray-600 mt-1">
-                  {pkSaves} saves / {pkShots.length} opp shots
-                </div>
-                <div className="text-xs text-red-600 mt-1">
-                  {pkGoalsAgainst} goals against
-                </div>
-              </div>
-            )}
-          </div>
-        </>
-      )}
+      </div>
     </div>
   );
 };

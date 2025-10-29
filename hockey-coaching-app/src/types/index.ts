@@ -1,4 +1,14 @@
 export type Position = 'D' | 'F' | 'G';
+export type AnalysisMode = 'own_team' | 'game_analysis';
+export type TeamType = 'own' | 'analyzed';
+export type TrackedTeam = 'home' | 'away' | 'both';
+
+// Refactor: Renamed from TrackingMode to TrackingScope to avoid conflict with new trackingMode field
+export type TrackingScope = 'attack' | 'defense' | 'both';
+
+// New types for data architecture refactor
+export type TrackingMode = 'COACH' | 'ANALYST';
+export type DataVisibility = 'PRIVATE' | 'SHARED';
 
 
 export interface Team {
@@ -7,6 +17,7 @@ export interface Team {
   shortName: string;
   color: string;
   players: Player[];
+  teamType?: TeamType; // 'own' for coached teams, 'analyzed' for scouted teams
   userId: string; // Owner of this team
 }
 
@@ -37,31 +48,65 @@ export interface Season {
 export type GameStatus = 'planned' | 'live' | 'archived';
 export type TeamSide = 'home' | 'away';
 export type RinkSide = 'left' | 'right';
-export type TrackingMode = 'attack' | 'defense' | 'both';
 export type GameSituation = 'even_strength' | 'powerplay' | 'penalty_kill';
 
 export interface Game {
   id: string;
-  homeTeamId: string;
-  awayTeamName: string;
+
+  // ==========================================
+  // CORE TEAM REFERENCES (Refactored Architecture)
+  // ==========================================
+  homeTeamId: string;              // ALWAYS a real team ID (both COACH and ANALYST)
+  awayTeamId?: string | null;      // Real team ID ONLY for ANALYST mode, NULL/undefined for COACH
+  opponentName?: string | null;    // String ONLY for COACH mode, NULL/undefined for ANALYST
+
+  // ==========================================
+  // DATA ARCHITECTURE (New Fields)
+  // ==========================================
+  trackingMode?: TrackingMode;           // 'COACH' | 'ANALYST' - Which mode was used
+  dataVisibility?: DataVisibility;       // 'PRIVATE' | 'SHARED' - Who can see this data
+  perspectiveTeamId?: string | null;     // homeTeamId for COACH, null for ANALYST
+
+  // ==========================================
+  // LEGACY FIELDS (For backward compatibility during migration)
+  // ==========================================
+  awayTeamName?: string;           // DEPRECATED: Use opponentName instead
+  analysisMode?: AnalysisMode;     // DEPRECATED: Use trackingMode instead ('own_team' -> 'COACH', 'game_analysis' -> 'ANALYST')
+
+  // ==========================================
+  // GAME CONFIGURATION
+  // ==========================================
   date: string;
   status: GameStatus;
-  seasonId: string;
+
+  // Mode and tracking
+  trackedTeam?: TrackedTeam;       // Which team's shots we're tracking ('home', 'away', or 'both')
+  trackingScope?: TrackingScope;   // 'attack' | 'defense' | 'both' - What aspects are being tracked (RENAMED from trackingMode)
+
+  // Season vs Tags
+  seasonId?: string;               // For COACH mode / own_team mode
+  tags?: string[];                 // For ANALYST mode / game_analysis mode - flexible filtering tags
+  league?: string;                 // Optional league/competition name
+
+  // Game structure
   periods: number;
   periodMinutes: number;
   hasOvertime: boolean;
+
+  // Live game state
   currentPeriod?: number;
   timeRemaining?: number;
   homeScore?: number;
   awayScore?: number;
-  teamSide?: TeamSide; // Which side our team defends in current period
-  initialTeamSide?: RinkSide; // Which side of rink team defends first period
-  timeoutUsed?: boolean; // Whether timeout has been used
-  trackingMode?: TrackingMode; // Which tracking mode is being used for this game
-  userId: string; // Owner of this game
+  teamSide?: TeamSide;             // Which side our team defends in current period
+  initialTeamSide?: RinkSide;      // Which side of rink team defends first period
+  timeoutUsed?: boolean;           // Whether timeout has been used
+
+  // Ownership
+  userId: string;                  // Owner of this game (coach or analyst)
 }
 
-export type ShotResult = 'goal' | 'save' | 'miss' | 'blocked';
+export type ShotResult = 'goal' | 'save' | 'miss' | 'blocked' | 'rebound';
 
 export interface Shot {
   id: string;
@@ -69,14 +114,33 @@ export interface Shot {
   period: number;
   timestamp: number;
   gameTime?: number; // Time in seconds from game start when shot was taken
-  x: number; // Rink coordinates
-  y: number; // Rink coordinates
+
+  // ==========================================
+  // ABSOLUTE TEAM REFERENCE (Refactored Architecture)
+  // ==========================================
+  shootingTeamId?: string | null;  // NULL for opponent shots in COACH mode, real team ID otherwise
+
+  // Position & result
+  x: number; // Rink coordinates (normalized)
+  y: number; // Rink coordinates (normalized)
   result: ShotResult;
-  teamSide: TeamSide;
-  isOpponentShot?: boolean; // true if this is an opponent's shot, false/undefined for our shots
-  excludeFromStats?: boolean; // true if this shot should be excluded from shooting % calculations (e.g., goals tracked in defense mode without shot tracking)
-  gameSituation?: GameSituation; // Powerplay, penalty kill, or even strength
-  synced?: boolean; // For local-first sync tracking
+  goalReason?: string; // Reason for goal if result is 'goal' (e.g., 'Breakaway', 'Screen/deflect', 'Duel won', 'Other')
+
+  // Normalization context
+  shootingTeamSide?: 'left' | 'right'; // Which side the SHOOTING team defended in this period (for multi-game analysis)
+
+  // ==========================================
+  // LEGACY FIELDS (For backward compatibility during migration)
+  // ==========================================
+  teamSide?: TeamSide;             // DEPRECATED: Used for coordinate reference, calculate from shootingTeamId + game
+  teamId?: string;                 // DEPRECATED: Use shootingTeamId instead
+  isOpponentShot?: boolean;        // DEPRECATED: Replaced by shootingTeamId === null
+
+  // Context
+  excludeFromStats?: boolean;      // true if this shot should be excluded from shooting % calculations
+  gameSituation?: GameSituation;   // Powerplay, penalty kill, or even strength
+  synced?: boolean;                // For local-first sync tracking
+  userId?: string;                 // Owner of this shot (for Firestore queries)
 }
 
 export interface GoalAgainst {
@@ -84,6 +148,7 @@ export interface GoalAgainst {
   gameId: string;
   period: number;
   timestamp: number;
+  gameTime?: number; // Time in seconds from game start when goal was scored
   x: number; // Rink coordinates
   y: number; // Rink coordinates
   reason?: string;
@@ -100,8 +165,15 @@ export interface GameEvent {
   gameTime: number; // Time in seconds from game start
   timestamp: number; // Unix timestamp when event occurred
   description: string;
-  data?: any; // Additional event-specific data
-  synced?: boolean; // For local-first sync tracking
+
+  // ==========================================
+  // ABSOLUTE TEAM REFERENCE (Refactored Architecture)
+  // ==========================================
+  teamId?: string | null;          // NULL for opponent events in COACH mode, real team ID otherwise
+
+  data?: any;                      // Additional event-specific data
+  synced?: boolean;                // For local-first sync tracking
+  userId?: string;                 // Owner of this event (for Firestore queries)
 }
 
 export interface Penalty {
@@ -123,8 +195,10 @@ export interface GameState {
   shots: Shot[];
   goalsAgainst: GoalAgainst[];
   events: GameEvent[];
+  faceoffs: Faceoff[]; // Faceoff tracking (separated from events)
   activePenalties: Penalty[]; // Active penalties
   currentSituation: GameSituation; // Current game situation
+  pendingFaceoffZone?: FaceoffZone | null; // Faceoff location waiting to be resolved
 }
 
 export interface AppState {
@@ -134,6 +208,38 @@ export interface AppState {
 
 // Data Analysis Types
 export type RinkZone = 'high_slot' | 'low_slot' | 'left_circle' | 'right_circle' | 'left_point' | 'right_point' | 'left_wing' | 'right_wing' | 'center_point';
+
+// Faceoff Tracking Types
+export type FaceoffZone = 'defensive_left' | 'defensive_right' | 'center_ice' | 'offensive_left' | 'offensive_right';
+
+export interface Faceoff {
+  id: string;
+  gameId: string;
+
+  // Location
+  zone: FaceoffZone;               // Where the faceoff happened (from team's perspective)
+
+  // Normalization context (for multi-period/game analysis)
+  teamSide: 'left' | 'right';      // Which side our team defended this period
+                                   // Enables normalization like shot coordinates
+
+  // Winner
+  winningTeamId: string | null;    // Team that won faceoff
+                                   // NULL = opponent won (COACH mode)
+
+  // Context (Auto-captured)
+  gameSituation: GameSituation;    // even_strength, powerplay, penalty_kill
+                                   // Captured automatically from game state
+
+  // Timing
+  period: number;
+  gameTime: number;                // When faceoff happened (seconds)
+  timestamp: number;               // Unix timestamp (ms)
+
+  // Metadata
+  synced?: boolean;
+  userId?: string;                 // Owner (for Firestore queries)
+}
 
 export interface AnalysisFilters {
   seasonId?: string;
@@ -177,8 +283,9 @@ export interface ZoneStats {
 export interface ShotWithGame extends Shot {
   gameDate: string;
   homeTeamId: string;
-  awayTeamName: string;
-  seasonId: string;
+  awayTeamName?: string; // Optional for game_analysis mode
+  awayTeamId?: string; // For game_analysis mode
+  seasonId?: string; // Optional for game_analysis mode (uses tags instead)
 }
 
 export interface GameStats {
@@ -187,6 +294,7 @@ export interface GameStats {
   totalSaves: number;
   totalMisses: number;
   totalBlocked: number;
+  totalRebounds: number;
   shotsPerGame: number;
   goalPercentage: number;
   savePercentage: number;

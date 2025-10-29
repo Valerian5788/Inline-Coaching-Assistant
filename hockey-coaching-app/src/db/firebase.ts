@@ -23,6 +23,7 @@ import type {
   Shot,
   GoalAgainst,
   GameEvent,
+  Faceoff,
   Drill,
   PracticePlan,
   TacticalDrawing,
@@ -38,6 +39,7 @@ const COLLECTIONS = {
   shots: 'shots',
   goalsAgainst: 'goalsAgainst',
   gameEvents: 'gameEvents',
+  faceoffs: 'faceoffs',
   drills: 'drills',
   practicePlans: 'practicePlans',
   tacticalDrawings: 'tacticalDrawings',
@@ -445,7 +447,7 @@ export const firebaseDbHelpers = {
     batch.delete(gameRef);
 
     // Delete related data with userId filter
-    const relatedCollections = [COLLECTIONS.shots, COLLECTIONS.goalsAgainst, COLLECTIONS.gameEvents, COLLECTIONS.tacticalDrawings];
+    const relatedCollections = [COLLECTIONS.shots, COLLECTIONS.goalsAgainst, COLLECTIONS.gameEvents, COLLECTIONS.faceoffs, COLLECTIONS.tacticalDrawings];
 
     for (const collectionName of relatedCollections) {
       const q = query(
@@ -618,6 +620,73 @@ export const firebaseDbHelpers = {
 
     const q = query(
       collection(db, COLLECTIONS.gameEvents),
+      where('gameId', '==', gameId),
+      where('userId', '==', userId)
+    );
+    const snapshot = await getDocs(q);
+    const batch = writeBatch(db);
+    snapshot.docs.forEach(doc => {
+      batch.delete(doc.ref);
+    });
+    await batch.commit();
+  },
+
+  // ==========================================
+  // FACEOFFS
+  // ==========================================
+  async getFaceoffsByGame(gameId: string): Promise<Faceoff[]> {
+    const userId = auth.currentUser?.uid;
+    if (!userId) return [];
+
+    const q = query(
+      collection(db, COLLECTIONS.faceoffs),
+      where('gameId', '==', gameId),
+      where('userId', '==', userId)
+    );
+    const querySnapshot = await getDocs(q);
+    const faceoffs = querySnapshot.docs.map(doc => ({
+      id: doc.id,
+      ...convertTimestamps(doc.data())
+    })) as Faceoff[];
+
+    // Sort client-side by timestamp
+    return faceoffs.sort((a, b) => a.timestamp - b.timestamp);
+  },
+
+  async createFaceoff(faceoff: Faceoff): Promise<string> {
+    const userId = auth.currentUser?.uid;
+    if (!userId) throw new Error('User must be authenticated');
+
+    const { id, ...faceoffData } = faceoff;
+    const docRef = doc(db, COLLECTIONS.faceoffs, id);
+    await setDoc(docRef, {
+      ...faceoffData,
+      userId,
+      createdAt: serverTimestamp()
+    });
+    return id;
+  },
+
+  async updateFaceoff(id: string, changes: Partial<Faceoff>): Promise<number> {
+    const docRef = doc(db, COLLECTIONS.faceoffs, id);
+    await updateDoc(docRef, {
+      ...changes,
+      updatedAt: serverTimestamp()
+    });
+    return 1;
+  },
+
+  async deleteFaceoff(id: string): Promise<void> {
+    const docRef = doc(db, COLLECTIONS.faceoffs, id);
+    await deleteDoc(docRef);
+  },
+
+  async deleteFaceoffsByGame(gameId: string): Promise<void> {
+    const userId = auth.currentUser?.uid;
+    if (!userId) return;
+
+    const q = query(
+      collection(db, COLLECTIONS.faceoffs),
       where('gameId', '==', gameId),
       where('userId', '==', userId)
     );
