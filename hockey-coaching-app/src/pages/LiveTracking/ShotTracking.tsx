@@ -580,7 +580,7 @@ const ShotTracking: React.FC = () => {
           </button>
 
           {/* Game info */}
-          <div className="bg-black bg-opacity-50 text-white px-4 py-2 rounded-lg text-center">
+          <div className="bg-black bg-opacity-50 text-white px-4 py-2 rounded-lg text-center pointer-events-none">
             <div className="text-lg font-bold">
               Period {currentGame.currentPeriod || 1} - {formatTime(periodTime.remaining)}
             </div>
@@ -598,25 +598,25 @@ const ShotTracking: React.FC = () => {
               <>
                 <button
                   onClick={() => handleStartPenaltyClick('powerplay')}
-                  className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg text-xs font-bold flex items-center space-x-1"
+                  className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-3 rounded-lg text-xs font-bold flex items-center space-x-1"
                   title="Start Powerplay"
                 >
-                  <Zap className="w-3 h-3" />
+                  <Zap className="w-4 h-4" />
                   <span>PP</span>
                 </button>
                 <button
                   onClick={() => handleStartPenaltyClick('penalty_kill')}
-                  className="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-lg text-xs font-bold flex items-center space-x-1"
+                  className="bg-red-600 hover:bg-red-700 text-white px-4 py-3 rounded-lg text-xs font-bold flex items-center space-x-1"
                   title="Start Penalty Kill"
                 >
-                  <Shield className="w-3 h-3" />
+                  <Shield className="w-4 h-4" />
                   <span>PK</span>
                 </button>
               </>
             ) : (
               <button
                 onClick={handleEndPenalty}
-                className="bg-gray-700 hover:bg-gray-800 text-white px-3 py-2 rounded-lg text-xs font-bold"
+                className="bg-gray-700 hover:bg-gray-800 text-white px-4 py-3 rounded-lg text-xs font-bold"
                 title="End Penalty"
               >
                 END
@@ -642,8 +642,8 @@ const ShotTracking: React.FC = () => {
         </div>
 
         {/* Team side indicator and tracking mode */}
-        <div className="absolute bottom-4 left-4 pointer-events-auto space-y-2">
-          <div className="bg-black bg-opacity-50 text-white p-3 rounded-lg">
+        <div className="absolute bottom-4 left-4 space-y-2">
+          <div className="bg-black bg-opacity-50 text-white p-3 rounded-lg pointer-events-none">
             <div className="text-sm mb-1">Defending:</div>
             <div className={`px-3 py-1 text-sm rounded font-medium ${
               getCurrentTeamSide().defending === 'left'
@@ -670,7 +670,7 @@ const ShotTracking: React.FC = () => {
                 setShowModeChangeDialog(true);
               }
             }}
-            className={`bg-black bg-opacity-50 text-white p-3 rounded-lg transition-opacity text-sm ${
+            className={`bg-black bg-opacity-50 text-white p-3 rounded-lg transition-opacity text-sm pointer-events-auto ${
               currentGame?.status === 'live' ? 'cursor-not-allowed' : 'hover:bg-opacity-70'
             }`}
           >
@@ -685,7 +685,7 @@ const ShotTracking: React.FC = () => {
 
           {/* Penalty Situation Indicator */}
           {getCurrentSituation() !== 'even_strength' && (
-            <div className={`p-3 rounded-lg text-sm font-bold ${
+            <div className={`p-3 rounded-lg text-sm font-bold pointer-events-none ${
               getCurrentSituation() === 'powerplay'
                 ? 'bg-blue-600 text-white'
                 : 'bg-red-600 text-white'
@@ -724,8 +724,8 @@ const ShotTracking: React.FC = () => {
         )}
 
         {/* Instructions - Dynamic based on tracking mode */}
-        <div className="absolute bottom-4 right-4 pointer-events-auto">
-          <div className="bg-black bg-opacity-50 text-white p-3 rounded-lg text-sm">
+        <div className="absolute bottom-4 right-4">
+          <div className="bg-black bg-opacity-50 text-white p-3 rounded-lg text-sm pointer-events-none">
             {(() => {
               const trackingMode = getTrackingMode();
               switch (trackingMode) {
